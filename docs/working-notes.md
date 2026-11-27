@@ -136,14 +136,24 @@ Practical notes for anyone — human or agent — changing the framework.
   is `docs/workflows/backup-and-restore/README.md`.
 - Every `POST /api/*` needs `Content-Type: application/json` and is refused when the browser
   says it is cross-site. A new endpoint under `/api/` inherits that guard; one outside it does
-  not, so keep state-changing routes under `/api/`.
+  not, so keep state-changing routes under `/api/`. A GET is not guarded that way, since any page
+  can make one with an `<img>` and no script: keep GETs free of writes. The one that writes, the
+  lesson in the web view (it opens an encounter), answers only School's own `fetch()`
+  (`guardLessonOpen`, `server/server.ts`), but only over `localhost` or HTTPS: browsers send
+  `Sec-Fetch-*` only to trustworthy origins, so over plain HTTP on another name (the phone on a
+  tailnet name) the guard sees no headers and allows the request. Opening a lesson with a POST
+  is the complete fix, tracked as a follow-up issue. A new GET that writes is not safe by a
+  header check alone; make it a POST.
 - Every request is checked against the Host allowlist (`server/hosts.ts`) before routing, so a
   new route of any method inherits it. School behind a new name (another tailnet name, a LAN
   name) needs that name in `SCHOOL_ALLOWED_HOSTS`, or every request through it gets a 403.
 - An agent's command is written only in the bridge's file on its host. `POST /api/settings/agents`
   (and the bridge's `PUT /config` behind it) takes `{ "agents": [{ "name", "enabled" }] }` naming
   every declared agent once, and nothing else; `server/agents.ts` rebuilds the body from those
-  fields so no other field can reach the bridge. Do not add a way to write a command over HTTP.
+  fields so no other field can reach the bridge. The bridge's `PUT /config` also takes
+  `"ask": { "agents": [{ "name", "enabled" }] }` for the ask list, checked the same way, with or
+  without `agents`; a list left out stays as written, and `/health` lists both (`ask` is null with
+  no ask list). The server does not forward `ask` yet. Do not add a way to write a command over HTTP.
 - The bridge token is only ever sent to the address it was saved with. `POST /api/settings/bridge`
   with a new `url` drops a saved token unless the same request gives one, and is refused (409)
   when the token comes from `SCHOOL_BRIDGE_TOKEN`. Every request carrying the token uses
