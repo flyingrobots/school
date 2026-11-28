@@ -3,13 +3,13 @@ title: "RFC 14: Learning Path"
 author: "Claude (Opus 5.5), agent-written at the maintainer's request. Not yet reviewed by a human."
 created: 2026-11-28
 updated: 2026-11-28
-version: 0.2.0
-status: "Draft, to be decided on flyingrobots/school#433; nothing in it is decided yet. The maintainer named the idea, Learning Path, on 2026-11-28. It would replace step 3 of RFC 2 (a curriculum the server writes lessons from), which RFC 2 marks Decided, so that reversal is the maintainer's call (Q1). v0.2.0 answers three external reviews of v0.1.0 (2026-11-28), each of which approved the direction and asked for a semantic revision; Appendix A lists every finding and what became of it. Builds on flyingrobots/school at commit 6763d1c."
+version: 0.3.0
+status: "Partly decided, on flyingrobots/school#433. The maintainer named the idea, Learning Path, on 2026-11-28, and on the same day decided Q1 (it replaces RFC 2 step 3), Q2 (explicit opt-in) and Q3 (ranking, with weights that School, the operator, the course and the learner can set). Q4 to Q10 remain open. v0.2.0 answered three external reviews of v0.1.0 (Appendix A); v0.3.0 records the decisions, adds weighted ranking (§5.5), and removes the wait for M5's study under ADR 10. Builds on flyingrobots/school at commit 6763d1c."
 ---
 
 # RFC 14: Learning Path
 
-> **How to read this.** **Built** means it exists at commit `6763d1c`, with the file that shows it. **Proposed** means this RFC asks for it. **Open** means it still needs the maintainer's decision; §10 lists those. Nothing here is decided. It builds on [RFC 2](0002-lessons-written-for-each-learner.md) (concepts, prerequisites, decision notes), [RFC 5](0005-mastery-that-fades.md) (mastery and its four states), [RFC 12](0012-adapting-to-the-learner.md) (ideas, levels and variants) and [RFC 13](0013-homeroom.md) (job 10, a course written one lesson at a time). How School works today is in the [architecture reference](../topics/architecture/README.md), the [course format](../topics/course-format/README.md), the [mastery reference](../topics/mastery/README.md) and the [due-review reference](../topics/due-review/README.md); this RFC describes only what would change.
+> **How to read this.** **Built** means it exists at commit `6763d1c`, with the file that shows it. **Proposed** means this RFC asks for it. **Decided** means the maintainer has chosen it; the RFC records the choice. **Open** means it still needs the maintainer's decision; §10 lists those. It builds on [RFC 2](0002-lessons-written-for-each-learner.md) (concepts, prerequisites, decision notes), [RFC 5](0005-mastery-that-fades.md) (mastery and its four states), [RFC 12](0012-adapting-to-the-learner.md) (ideas, levels and variants) and [RFC 13](0013-homeroom.md) (job 10, a course written one lesson at a time). How School works today is in the [architecture reference](../topics/architecture/README.md), the [course format](../topics/course-format/README.md), the [mastery reference](../topics/mastery/README.md) and the [due-review reference](../topics/due-review/README.md); this RFC describes only what would change.
 
 ## Executive summary
 
@@ -19,20 +19,20 @@ The architecture in one line: **the curriculum is the graph, the lesson is a vie
 
 | Change | Status | Why |
 | --- | --- | --- |
-| A course opts in with `"learningPath": { "version": 1 }` in `course.json`; inside it, a `section` that declares `needs` is a **concept** | Proposed | A local key should not change a whole course's rules by surprise (§5.2) |
+| A course opts in with `"learningPath": { "version": 1 }` in `course.json`; inside it, a `section` that declares `needs` is a **concept** | Decided (Q2) | A local key should not change a whole course's rules by surprise (§5.2) |
 | A concept is **met** once every one of its ideas has been settled at least once; learning events never take that back | Proposed | Having learned something and still remembering it are different facts (§5.3) |
 | Retention stays RFC 5's: a met concept's faded or missed quizzes come back through due review, which already exists | Built, reused | Remediation is work to do, not progress to undo (§5.3) |
 | The learner may set a **goal**: the whole course, or one concept, which limits new study to that concept and its unmet prerequisites | Proposed | "Reach c in 3 lessons, not 5" needs a destination (§5.4) |
 | The **scheduler** is a pure function from the course graph, concept states, goal, time and policy version to an ordered **plan** | Proposed | A small core that can be tested alone, and a plan that can be stored as evidence (§5.5) |
-| Ranking is unfinished work the learner can do now, then the branch the learner is already on, then the author's order | Proposed | One learner works serially: staying on a branch beats opening the most of the graph (§5.5) |
+| Ranking is a weighted score over five features of each concept; School's default weights favour unfinished work, then the branch the learner is on, then the author's order; the operator, the course and the learner can each change the weights | Decided (Q3) | One learner works serially, so the default stays on a branch; but which path is best depends on the course and the learner, so the weights are settings, not code (§5.5) |
 | Every plan School serves is stored in a new append-only table, with its inputs and its reasons as data | Proposed | Decision notes as built cannot name a concept or a choice with no prior evidence (§3, §5.7) |
 | A **path session** is a page School assembles from a plan: review first, then up to two concepts, each quiz shown once | Proposed | One encounter and one snapshot, so nothing downstream changes (§5.6) |
 | Lessons stay as the author's default path and as groups on the course page; `needs` orders and never locks | Proposed | The learner chooses; School suggests (RFC 12 decision 2) |
-| School assembles authored blocks; it does not write lessons | Proposed, reverses RFC 2 step 3 | Every word the learner reads was written by the author (§4, Q1) |
+| School assembles authored blocks; it does not write lessons | Decided (Q1): replaces RFC 2 step 3 | Every word the learner reads was written by the author (§4) |
 
-_Table 0.1. What this RFC proposes. The last row reverses a choice RFC 2 marks Decided, so the RFC stays a draft until the maintainer decides it._
+_Table 0.1. What this RFC proposes and what is decided. The last row replaces RFC 2 step 3, which RFC 2 now says._
 
-The work is staged (§7). Stage 1 is the format, `school check`, the scheduler and `school path --explain`, with **shadow plans**: every lesson open also records what the path would have served. That runs during M5's three weeks of real study. Stage 2, serving path sessions, is filed only if those weeks show that the path would have served something worth serving. In short: the author writes concepts and what each needs, the learner says where they are going, and School walks them there in the order their record says they are ready for.
+The work is nine tasks in [§7](#7-order-of-work), ordered by what each needs and by nothing else ([ADR 10](../adr/0010-no-evidence-gates.md)). In short: the author writes concepts and what each needs, the learner says where they are going, and School walks them there in the order their record says they are ready for.
 
 ## Contents
 
@@ -139,7 +139,7 @@ The design needs nine words. "Concept" is RFC 2's word, kept so the two RFCs spe
 | **Goal** | What the learner is working towards: the whole course, or one concept |
 | **Learning path** | One learner's way through a course's concepts towards their goal, derived from their record every time it is asked for and never stored |
 | **Frontier** | The concepts the learner can usefully start now: not met, every need met, inside the goal |
-| **Plan** | The scheduler's ordered choice for one session, with its inputs and reasons; stored when School serves or shadows it |
+| **Plan** | The scheduler's ordered choice for one session, with its inputs and reasons; stored when School serves it |
 | **Path session** | A page School assembles from a plan and serves as one encounter |
 
 _Table 5.1. The terms of this RFC. Met and retention are kept apart on purpose: one says what the learner reached, the other what they hold today._
@@ -299,17 +299,50 @@ Each concept is in one of five classes at evaluation time. The first three are a
 
 _Table 5.7. The five classes of a concept. Dependency readiness and the chance to study productively now are different things, and only Ready and In progress concepts take a slot._
 
-The frontier is every Ready or In progress concept inside the goal's scope. The scheduler ranks it with policy `path/v1`:
+The frontier is every Ready or In progress concept inside the goal's scope. The scheduler ranks it by a **score**: a weighted sum of five features, each computed from the graph and the concept states and scaled to between 0 and 1. The features are fixed by the policy version, and the weights are settings. Ties go to the author's order, so the ranking is always total and always deterministic.
 
-| Rank | Rule | Why |
+| Feature | Value for a frontier concept | Favours |
 | --- | --- | --- |
-| 1 | In progress before Ready | Finish what is started, when it can be finished now |
-| 2 | Locality: a concept that needs the concept the learner met most recently, then one that needs an earlier-met one, by how recently | A learner works on one thing at a time, and staying on a warmed-up branch costs less than switching |
-| 3 | The author's order: lesson file order, then position in the lesson | With no other signal, the author's order is the default path |
+| `inProgress` | 1 if In progress, else 0 | Finishing what is started, when it can be finished now |
+| `locality` | 1 / (1 + *k*), where *k* is how many concepts the learner has met since the most recently met of this concept's needs; 0 for a concept with no needs | Staying on the branch the learner is already on |
+| `authorOrder` | 1 for the author's first concept down to 0 for the last, by lesson file order and then position | The path the author wrote |
+| `unlocks` | How many concepts would become Ready if this one were met, divided by the largest such count on the frontier | Opening the most next steps at once |
+| `reach` | How many distinct unmet concepts depend on this one, directly or through others, divided by the largest such count | Fundamentals the rest of the graph rests on |
 
-_Table 5.8. Policy `path/v1`'s ranking. It is deterministic, and with no needs declared at all it reduces to the author's order, which is what §9 relies on._
+_Table 5.8. The five features of policy `path/v1`. Each is derived from the record and the graph at evaluation time, so a score is never stored, only recorded in a plan._
 
-v0.1.0 ranked "opens the most other concepts" second, after Taskalisk's ranking by descendants. That heuristic maximises throughput for many workers in parallel. One learner gains nothing from unblocking breadth and loses coherence by hopping branches, and it also broke the sparse-graph fallback: descendant counts reorder even a lightly connected graph away from the author's order. The goal now does the work that breadth was standing in for, by pruning what the learner does not need.
+| Weight | School's default | Why |
+| --- | --- | --- |
+| `inProgress` | 8 | More than every other default weight together, so started work always comes first |
+| `locality` | 4 | One learner works on one thing at a time; switching branches costs the context just built |
+| `authorOrder` | 1 | With no other signal, the author's order |
+| `unlocks` | 0 | A throughput heuristic: many workers gain from unblocking breadth, one learner does not |
+| `reach` | 0 | The same, for the whole graph; the goal (§5.4) does the pruning breadth stood in for |
+
+_Table 5.9. School's default weights. With no needs declared, only `inProgress` and `authorOrder` vary, so a course with a sparse graph follows the author's order, as §9 relies on._
+
+The weights come in four layers, and the most specific layer that sets a weight wins. A weight is a whole number from 0 to 10. A layer may set some weights and leave the rest to the layer below.
+
+| Layer | Set by | Where | Example |
+| --- | --- | --- | --- |
+| 1. School | The framework | `path/v1` in code, Table 5.9 | The defaults |
+| 2. Operator | Whoever runs this School | `SCHOOL_PATH_WEIGHTS` in `server/.env`, such as `locality=6,authorOrder=0` | A School that prefers branches over the author's order for every course that does not say otherwise |
+| 3. Course | The course author | `"learningPath": { "version": 1, "weights": { "reach": 5 } }` in `course.json`, checked by `school check` | A reference course whose fundamentals should come first |
+| 4. Learner | The learner, per course | An append-only choice row, `school.path_preferences`, chosen on the course page as one of the presets in Table 5.11 | A learner who wants the author's order exactly |
+
+_Table 5.10. The four layers of weights. The learner's choice is never overridden (C4), and the course layer sits above the operator's because the author knows their graph._
+
+| Preset (the learner reads) | Weights it sets |
+| --- | --- |
+| **Stay on one thread** | None: the layers below decide; with School's defaults, this is Table 5.9 |
+| **Follow the author's order** | `locality` 0, `authorOrder` 6, `unlocks` 0, `reach` 0 |
+| **Open up the most** | `locality` 1, `unlocks` 4, `reach` 6 |
+
+_Table 5.11. What a learner can choose. Presets are said in words, never as numbers (C6); every preset keeps `inProgress` at whatever the layers below set, so started work still comes first._
+
+The weights are data, not a function anyone can supply. A course is hostile input (RFC 7), so it cannot run code in School. And every choice must be explainable in words (C5), which a fixed set of features allows: the reason names the feature that contributed most to the winning score ("Picked because it builds on *What counts*, which you just reached"). A new feature, or a new kind of preset, is a new policy version, `path/v2`, so a plan always says which rules made it. The plan records the resolved weights and the layer each came from (§5.7).
+
+v0.1.0 ranked "opens the most other concepts" second, after Taskalisk's ranking by descendants. That rule survives as the `unlocks` and `reach` features with a default weight of 0, so a course or a learner who wants it can turn it on. It is off by default because it suits many workers in parallel, not one learner, and because it moves even a sparse graph away from the author's order.
 
 A plan has three parts, filled in this order, under `path/v1`'s session size: at most two new concepts, stopping before a second one would take the session past six quizzes, review items included, but always at least one new concept when the frontier has one.
 
@@ -319,7 +352,7 @@ A plan has three parts, filled in this order, under `path/v1`'s session size: at
 | Remediation | At most one met concept that was met by testing out and has a weak quiz not yet settled again: its teaching, unfolded, with its quizzes |
 | New concepts | The top of the ranked frontier, within the session size |
 
-_Table 5.9. The parts of a plan. Two sources of work, one that acquires knowledge and one that keeps it, are reconciled in one ordered plan; the counts are `path/v1`'s and a later policy may change them._
+_Table 5.12. The parts of a plan. Two sources of work, one that acquires knowledge and one that keeps it, are reconciled in one ordered plan; the counts are `path/v1`'s and a later policy may change them._
 
 Both the classes and the closures are computed once per course load. Eligibility is then one pass over the concepts and one rollup call per plan. v0.1.0 claimed that for the whole frontier, ranking included, which needed transitive descendants. In short: a pure function over stated inputs, five classes, three ranking rules, three parts, and a session size that is a policy, not part of the format.
 
@@ -336,7 +369,7 @@ A path session is a page School assembles from a plan and serves through the les
 | 5 | It records the plan with the encounter's id (§5.7) | C5 |
 | 6 | The learner studies it like any lesson; answers, explanations and aid are recorded as today | Nothing downstream changes |
 
-_Table 5.10. Opening a path session. Every step but the scheduler and step 5 reuses a built function._
+_Table 5.13. Opening a path session. Every step but the scheduler and step 5 reuses a built function._
 
 Step 1 matters because of how resume works today. `school.open_lesson_encounter` resumes by the hash of the page **as written** (§3). A path page is replanned from the record, so answering the first concept cleanly would change the next plan, and a reload would open a new encounter halfway through. For `school:path`, the server passes a written key that does not depend on the plan: the canonical JSON of `{ "path": <graph hash>, "policy": "path/v1" }`. The function then resumes the open session for as long as it is active, with no migration. After six idle hours, or once the course or the policy changes, the next open plans afresh. The previous encounter stays in the record as it was.
 
@@ -350,32 +383,33 @@ A plan School acts on is historical evidence, so it is stored, and its reasons a
 | --- | --- |
 | `seq` | Its place in the record, from `school.record_seq` like every row |
 | `course` | The course name |
-| `encounter_id` | The `school:path` encounter it was served as, or null for a shadow plan |
-| `shadow` | True when the plan was computed beside a lesson open and not served (§7, stage 1) |
+| `encounter_id` | The `school:path` encounter it was served as |
 | `graph_hash` | SHA-256 of the canonical concept graph: each concept's id, needs and owned quizzes. It identifies the graph for a configured course too, which has no other revision |
 | `policy` | `path/v1` |
 | `at` | The evaluation time |
 | `basis_seq` | The record's latest `seq` when the states were read: the evidence the plan saw |
 | `goal` | The goal, as Listing 5.3's JSON |
+| `weights` | The resolved weights, each with the layer it came from (Table 5.10), such as `{ "locality": { "value": 4, "from": "school" }, "reach": { "value": 5, "from": "course" } }` |
 | `plan` | The ordered parts and, for each item, a structured reason (Listing 5.5) |
 
-_Table 5.11. `school.path_plans`. The plan is a derivation at the time it was made; this row is what makes that derivation readable later._
+_Table 5.14. `school.path_plans`. The plan is a derivation at the time it was made; this row is what makes that derivation readable later._
 
 ```json
 {
   "rule": "path/v1",
   "new": [
-    { "concept": "holding-measure", "class": "ready", "rank": "locality",
-      "metNeeds": ["holding-first-try"], "lastMet": "holding-first-try", "authorOrdinal": 9 }
+    { "concept": "holding-measure", "class": "ready", "score": 4.47,
+      "features": { "inProgress": 0, "locality": 1, "authorOrder": 0.47, "unlocks": 0.5, "reach": 0.33 },
+      "top": "locality", "metNeeds": ["holding-first-try"], "lastMet": "holding-first-try" }
   ],
   "remediation": [],
   "review": [{ "blockId": "answer-q-who-decides", "rule": "due-review/faded" }]
 }
 ```
 
-_Listing 5.5. A plan's `plan` column (illustrative). The page's words are rendered from these fields, so the page never says something the plan does not._
+_Listing 5.5. A plan's `plan` column (illustrative; the score is 4 × 1 + 1 × 0.47 under School's default weights). `top` is the feature that contributed most, and the page's words are rendered from it and the other fields, so the page never says something the plan does not._
 
-The learner reads the reason in words: "Picked because you hold *What counts*, and it's the next step on that branch." The review items keep their decision notes, written exactly as today, because those do name a quiz and cite evidence. One limit is stated plainly: `school.mastery` reads the whole record, not the record as of a `seq`, so a stored plan cannot be recomputed later from `basis_seq`. The stored row is the explanation of what was chosen. Replaying old plans under a new policy would need mastery as of a `seq`, and that is out of scope (§8). In short: every plan served or shadowed is a row with its inputs and its reasons as data, and the words are made from the data.
+The learner reads the reason in words: "Picked because you hold *What counts*, and it's the next step on that branch." The review items keep their decision notes, written exactly as today, because those do name a quiz and cite evidence. One limit is stated plainly: `school.mastery` reads the whole record, not the record as of a `seq`, so a stored plan cannot be recomputed later from `basis_seq`. The stored row is the explanation of what was chosen. Replaying old plans under a new policy would need mastery as of a `seq`, and that is out of scope (§8). In short: every plan served is a row with its inputs, its weights and its reasons as data, and the words are made from the data.
 
 ### 5.8 Testing out
 
@@ -386,9 +420,9 @@ A learner who already knows a concept can show it, but only if they choose to. v
 | Default: teaching shown, then quizzes | The page as written; answers as today | Met as in §5.3 |
 | Answer first, every quiz answered cleanly before opening the teaching | The concept was served folded, with `"probe": true` on its section in the snapshot | Met by testing out; the next session moves on |
 | Answer first, one quiz answered weakly | Folded, with `probe` | Not met; the concept is Waiting; due review brings the quiz back, and the next time the concept is planned its teaching comes unfolded |
-| Met by testing out, then a quiz missed on review | Met | The remediation slot offers its teaching, unfolded, with that quiz (Table 5.9) |
+| Met by testing out, then a quiz missed on review | Met | The remediation slot offers its teaching, unfolded, with that quiz (Table 5.12) |
 
-_Table 5.12. Testing out. The fold is decided when the page is served, so it is in the snapshot and the record knows which answers came before any teaching (C1)._
+_Table 5.15. Testing out. The fold is decided when the page is served, so it is in the snapshot and the record knows which answers came before any teaching (C1)._
 
 A concept is **met by testing out** when every answer that gave its ideas their `firstSettledSeq` was given in an encounter whose snapshot shows the concept folded with `probe`. That is read from the record and the snapshots, like everything else here, and nothing is flagged. A probe answer is a different measurement from a first try after teaching, so the snapshot keeps that fact. It keeps it without changing what the answer means today. Mastery reads probe answers exactly as it reads other first tries, and whether it should weigh them differently is a question for real use (Q7). A lucky guess still settles a quiz, as it does in a lesson today. What v0.1.0 missed is that with testing out a guess also skips the teaching. The remediation rule is the answer: a concept met without its teaching gets that teaching back the first time the evidence says it has not held. In short: teaching first unless the learner asks otherwise, the fold recorded in the snapshot, and teaching returned the moment a skipped concept stops holding.
 
@@ -405,7 +439,7 @@ Keeping block and choice ids preserves history, but it does not preserve meaning
 | A choice's correct answer changes under the same choice id | Old answers keep the correctness recorded from their snapshot, as today; the author rule "keep a choice's id tied to its meaning" already forbids it |
 | A concept is deleted | Its plans keep its id as history; current state no longer has it; `school check` refuses any remaining need on it (rule 2) |
 
-_Table 5.13. How course revisions are read. A revision is the only thing that can make a met concept unmet, and only by adding something new to learn._
+_Table 5.16. How course revisions are read. A revision is the only thing that can make a met concept unmet, and only by adding something new to learn._
 
 The graph hash in every plan (§5.7) says which graph each plan was made from. In short: the past is read against what was served, the present against what is installed, and only new material can reopen a concept.
 
@@ -428,7 +462,7 @@ Every new line is in School's voice (C6), says a count and never a score, and in
 | Remediation | "You moved past this one quickly. Here it is again, teaching first." |
 | Waiting | "*Stability and strength* is still settling. It comes back tomorrow; here is something else for today." |
 
-_Table 5.14. What a learning path says (illustrative; 16 is the concept count in Figure 5.1, Back to School's sections as this RFC reads them)._
+_Table 5.17. What a learning path says (illustrative; 16 is the concept count in Figure 5.1, Back to School's sections as this RFC reads them)._
 
 In short: counts of concepts, reasons in plain words, and questions rather than orders.
 
@@ -444,7 +478,7 @@ An empty frontier means different things, and the path session must not require 
 | Concepts unmet in scope, all Blocked behind concepts outside the learner's reach | Not possible in a checked course: every concept's ancestors are in its own scope |
 | The graph cannot be read, or the state is inconsistent | A diagnostic on the server and an honest "Your path can't be shown right now; every lesson is still open", never a completion message |
 
-_Table 5.15. Empty frontiers. Each one says why there is nothing new and what comes next._
+_Table 5.18. Empty frontiers. Each one says why there is nothing new and what comes next._
 
 In short: nothing new to study is a state with a reason and a next step, never a blank page or a false "done".
 
@@ -461,7 +495,7 @@ RFC 2 proposes concepts with prerequisites in a separate `curriculum/` folder, a
 | RFC 12 | The ladder (§5.3, §5.4) | Independent: the ladder chooses how hard to ask an idea, the path chooses which concept comes next |
 | RFC 13 | Job 10 part 3: each next lesson written on arrival | Not needed for an authored course; still possible for a course a model drafts, outside this RFC |
 
-_Table 5.16. Where this RFC touches earlier ones. The only reversal is RFC 2 step 3, which is not built; the RFC 12 row is a constraint on work not yet built._
+_Table 5.19. Where this RFC touches earlier ones. The only reversal is RFC 2 step 3, which is not built; the RFC 12 row is a constraint on work not yet built._
 
 In short: RFC 2's graph, written inside the lessons and walked by School instead of written out by a model, and met by RFC 12's ideas rather than raw quizzes.
 
@@ -477,7 +511,7 @@ A concept is a different thing to write from a section of a lesson, and the `sch
 | Reusable | It does not assume a particular lesson came first |
 | Small | Small enough that progress is visible |
 
-_Table 5.17. The authoring contract for a concept. A need is a knowledge dependency, not an editorial preference; writing one for order alone makes the graph a list again._
+_Table 5.20. The authoring contract for a concept. A need is a knowledge dependency, not an editorial preference; writing one for order alone makes the graph a list again._
 
 In short: a concept is a small, self-standing piece of understanding with its own evidence, and a need says what it cannot be understood without.
 
@@ -499,22 +533,22 @@ In short: the content is the author's and already checked, the order is checked 
 
 ## 7. Order of work
 
-The work is staged so that real use decides whether serving the path is worth building. Stage 0 writes the semantic contract down before code. Stage 1 ships everything that reads, plus shadow plans, and runs through M5's three weeks of real study (flyingrobots/school#428). Stage 2 serves path sessions, and it is filed only if stage 1's shadow plans show that the path would have served something different from, and worth more than, what the learner opened. Each task is one pull request that leaves `main` working, filed with `issue-dag/2` frontmatter once this RFC is decided.
+The work is ten tasks, ordered only by what each one needs ([ADR 10](../adr/0010-no-evidence-gates.md)): nothing waits for a period of study. Task 0 writes the semantic contract down before code, and every other task can be filed once this RFC is decided. Each task is one pull request that leaves `main` working, filed with `issue-dag/2` frontmatter.
 
-| # | Stage | Task | Needs | Acceptance |
-| --- | --- | --- | --- | --- |
-| 0 | 0 | The contract: §5.3's met and retention, Table 5.7's classes, Table 5.9's parts and §5.9's revision rules, as test-plan cases in `docs/topics/learning-path/test-plan.md` | None | Every row of Table 7.2 is a planned case with an id and an oracle |
-| 1 | 1 | The format: `learningPath`, `needs`, `school check` rules 1 to 10, the limits, and the [course format reference](../topics/course-format/blocks.md) | 0 | A course that does not opt in loads unchanged; each refusal's failing course is refused naming its file and id; each warning prints and exits 0; the bells and AIΩN courses still pass |
-| 2 | 1 | `firstSettledSeq` in `school.mastery`, and met per concept | 0 | Contract cases on PGlite and Postgres for each row of Table 5.5 |
-| 3 | 1 | The scheduler: classes, frontier, goal scope, ranking, parts, as a pure function | 1, 2 | Unit cases for every row of Tables 5.7 to 5.9 and Table 7.2's graph cases, with no database |
-| 4 | 1 | `school.path_plans`, `school.path_goals` and the answer-first choice, with their functions | 0 | Append-only like the rest of the record; a plan with no prior evidence is stored |
-| 5 | 1 | `school path <course> [--goal <concept>] --explain`, which prints the plan and its reasons from the live record, and shadow plans on every lesson open | 3, 4 | The CLI keeps the programs' output contract; a lesson open of an opted-in course stores one shadow plan and changes nothing the learner sees |
-| 6 | 2 | The path session: Table 5.10, the stable resume key, **Continue your path**, the goal picker, Table 5.14's copy | 5, and stage 1's evidence | Browser tests for Table 7.2's session cases |
-| 7 | 2 | Testing out: **Answer first when I can**, the fold with `probe`, remediation | 6 | Browser tests for every row of Table 5.12 |
-| 8 | 2 | Empty frontiers and completion, Table 5.15 | 6 | Browser tests for every row |
-| 9 | 1 | Back to School regrouped into concepts as the worked example, and §5.14 in the `school` skill | 1 | `school check` passes; every block and choice id is kept; a fixture record from before the regrouping reads the same retention after it |
+| # | Task | Needs | Acceptance |
+| --- | --- | --- | --- |
+| 0 | The contract: §5.3's met and retention, Table 5.7's classes, Tables 5.8 to 5.11's features and weights, Table 5.12's parts and §5.9's revision rules, as test-plan cases in `docs/topics/learning-path/test-plan.md` | None | Every row of Table 7.2 is a planned case with an id and an oracle |
+| 1 | The format: `learningPath` with its optional `weights`, `needs`, `school check` rules 1 to 10, the limits, and the [course format reference](../topics/course-format/blocks.md) | 0 | A course that does not opt in loads unchanged; each refusal's failing course is refused naming its file and id; a weight outside 0 to 10 or an unknown feature is refused; each warning prints and exits 0; the bells and AIΩN courses still pass |
+| 2 | `firstSettledSeq` in `school.mastery`, and met per concept | 0 | Contract cases on PGlite and Postgres for each row of Table 5.5 |
+| 3 | The scheduler: classes, frontier, goal scope, the five features, the four weight layers (including `SCHOOL_PATH_WEIGHTS`), the parts, as a pure function | 1, 2 | Unit cases for every row of Tables 5.7 to 5.12 and Table 7.2's graph cases, with no database |
+| 4 | `school.path_plans`, `school.path_goals`, `school.path_preferences` and the answer-first choice, with their functions | 0 | Append-only like the rest of the record; a plan with no prior evidence is stored, with its resolved weights |
+| 5 | `school path <course> [--goal <concept>] [--weights <list>] --explain`, which prints the plan, its scores and its reasons from the live record without storing anything | 3, 4 | The CLI keeps the programs' output contract; `--weights` overrides the layers for that run only, so an author can try weights before writing them into `course.json` |
+| 6 | The path session: Table 5.13, the stable resume key, **Continue your path**, the goal picker and the preset picker, Table 5.17's copy | 5 | Browser tests for Table 7.2's session cases |
+| 7 | Testing out: **Answer first when I can**, the fold with `probe`, remediation | 6 | Browser tests for every row of Table 5.15 |
+| 8 | Empty frontiers and completion, Table 5.18 | 6 | Browser tests for every row |
+| 9 | Back to School regrouped into concepts as the worked example, and §5.14 in the `school` skill | 1 | `school check` passes; every block and choice id is kept; a fixture record from before the regrouping reads the same retention after it |
 
-_Table 7.1. Order of work. Tasks 0 to 5 and 9 are stage 1; tasks 6 to 8 are stage 2, filed after M5's evidence. Task 9 can run beside 2 to 5 and will surface the authoring cost early._
+_Table 7.1. Order of work. Task 0 comes first; tasks 1, 2 and 4 can run side by side; task 9 can run beside 2 to 5 and will surface the authoring cost early._
 
 The acceptance cases below are the witnesses the reviews asked for. Each is a planned case in task 0's test plan and is proved by the task named.
 
@@ -532,19 +566,21 @@ The acceptance cases below are the witnesses the reviews asked for. Each is a pl
 | A sparse graph (no needs at all) | The plan follows the author's order | 3 |
 | A goal | Only the goal's ancestor closure is planned; due review still comes from the whole course | 3 |
 | A course revision adding a quiz to a met concept | The concept becomes In progress; met dependents stay met | 2, 9 |
-| A completed course | Review-only and nothing-due states as Table 5.15 | 8 |
+| A completed course | Review-only and nothing-due states as Table 5.18 | 8 |
 | Direct lesson navigation | A concept met in a lesson counts as met on the path | 6 |
 | Reloading mid-session | The same encounter and snapshot, no new plan | 6 |
 | Two tabs opening a path session at once | One encounter, one plan: `open_lesson_encounter`'s advisory lock already serialises them | 6 |
+| Weights from every layer | The most specific layer wins per weight; the plan records each weight's layer | 3 |
+| Each preset | **Follow the author's order** gives the author's order on a graph where locality would differ; **Open up the most** puts the concept with the most dependents first | 3 |
 | A course that does not opt in | Behaviour, output and `school check` unchanged | 1 |
 
 _Table 7.2. Acceptance witnesses. They cover the shapes a happy-path test misses: diamonds, waiting branches, contradictory evidence, collisions, determinism, revisions and legacy courses._
 
-In short: write the contract, ship what reads and shadows, study for three weeks, and build the session only if the evidence says it is worth it.
+In short: write the contract, then build the format, the measure, the scheduler, the record, the CLI and the session, each when what it needs is done.
 
 ## 8. Out of scope
 
-These are related and deliberately left out, so the first stages stay small. Several came from the reviews as ideas worth keeping; Appendix A says which.
+These are related and deliberately left out, so the first build stays small. Several came from the reviews as ideas worth keeping; Appendix A says which.
 
 | Left out | Why |
 | --- | --- |
@@ -552,56 +588,58 @@ These are related and deliberately left out, so the first stages stay small. Sev
 | Paths across courses | `needs` stays inside one course (§6) |
 | The learner editing the graph | The learner already chooses by opening any lesson; editing `needs` is the author's |
 | A picture of the graph for the learner, and "what would this open?" previews | Useful, and a separate design; the course page's counts come first |
-| Placement tests that probe many concepts at once | Testing out covers one concept at a time; a sweep is a later design once stage 2 is used |
-| Interleaving concepts from different branches | `path/v1` deliberately stays on a branch; interleaving is a policy to try once there is evidence |
+| Placement tests that probe many concepts at once | Testing out covers one concept at a time; a sweep is a later design once path sessions are in use |
+| Interleaving concepts from different branches | `path/v1` deliberately stays on a branch; interleaving would be a new feature, and so a new policy version |
 | A study budget measured in minutes | `path/v1` counts concepts and quizzes; estimating study cost needs data |
 | Replaying old plans under a new policy | Needs `school.mastery` as of a `seq`, which does not exist (§5.7) |
 | A curriculum report from `school check` (depth, width, bottlenecks, a Mermaid graph) | Rules 8 to 10 come first; a report is a separate tool |
 | Exams on the path | RFC 2 step 4 owns exams |
 
-_Table 8.1. What this RFC leaves out. Each could follow once the stages have been used._
+_Table 8.1. What this RFC leaves out. Each could follow as its own design._
 
-In short: authored concepts, one course, a goal, counts on the course page, and shadow evidence before anything cleverer.
+In short: authored concepts, one course, a goal, weights a learner can choose, and counts on the course page.
 
 ## 9. Risks
 
-The main risk is authoring. A concept has to make sense when it arrives after any of its needs, not only after the section above it in the file, and prose that says "as above" breaks that. The second is that the benefit is unproven: every fallback here lands on "no worse than today", which is safe but is not a gain. Stage 1's shadow plans exist to measure it.
+The main risk is authoring. A concept has to make sense when it arrives after any of its needs, not only after the section above it in the file, and prose that says "as above" breaks that. The second is that a default ranking will suit some courses and learners badly, which the weights exist for.
 
 | Risk | Effect | Mitigation |
 | --- | --- | --- |
 | Concepts written as if read in file order | A session that refers to something the learner has not seen | §5.14 in the `school` skill; rule 8's missing-need warning; task 9 surfaces the cost early |
-| `needs` too sparse | The path jumps ahead of what the learner is ready for | With no other signal, `path/v1` follows the author's order (Table 5.8), so a sparse graph degrades to today's order |
+| `needs` too sparse | The path jumps ahead of what the learner is ready for | With no other signal, `path/v1` follows the author's order (Table 5.9), so a sparse graph degrades to today's order |
 | `needs` too dense | The path is as linear as a lesson list, and nothing is gained | Nothing breaks; rule 9 flags redundant needs; the course is no worse than today |
 | Two places to study one course | A learner unsure whether to open a lesson or the path | Both record to the same concepts; the course page offers the path first and the lessons below it |
-| The path serves nothing better than the lesson list | Stage 2 is effort for no gain | Stage 2 is filed only on stage 1's shadow evidence |
+| The default ranking suits a course or a learner badly | A path that feels wrong | The course sets weights, the learner picks a preset, and `school path --explain --weights` lets an author try weights first |
+| Weights that make the path hard to predict | A learner surprised by what comes next | Every reason names the feature that decided it; presets are few and said in words |
 
-_Table 9.1. Risks of a learning path. Each falls back to today's behaviour rather than to something worse, and the last one is checked before stage 2 is built._
+_Table 9.1. Risks of a learning path. Each falls back to today's behaviour or to a setting someone can change._
 
 In short: the cost is in writing good concepts, a poor graph is no worse than a fixed list, and the gain is measured before it is built.
 
 ## 10. Open questions
 
-Each question needs the maintainer's decision. Each has a recommendation, informed by the three reviews, and none is decided. Q1 is now split in two, as one review suggested: not building RFC 2 step 3 costs nothing and can be decided today, while building the path waits for M5.
+The maintainer decided Q1 to Q3 on 2026-11-28; they stay in the table so the record of the choice is in one place. Q4 to Q10 have recommendations and are open, to be decided whenever the maintainer chooses ([ADR 10](../adr/0010-no-evidence-gates.md)).
 
-| # | Question | Recommendation |
+| # | Question | Decision or recommendation |
 | --- | --- | --- |
-| Q1a | Replace RFC 2 step 3, a model writing each lesson from a curriculum, with assembly from authored concepts? | Yes, now (§4; all three reviews) |
-| Q1b | Build stage 1 now and stage 2 only on M5's shadow evidence? | Yes (§7) |
-| Q2 | Opt in explicitly in `course.json`, or infer concept mode from any `needs`? | Explicitly, with `"learningPath": { "version": 1 }` (§5.2); reverses v0.1.0's recommendation |
-| Q3 | Rank by in progress, then locality, then author order; drop "opens the most"? | Yes (Table 5.8); reverses v0.1.0's recommendation |
-| Q4 | Session size: two new concepts, at most six quizzes with review, as policy `path/v1` and not part of the format? | Yes; measured in stage 1 before anything cleverer |
+| Q1 | Replace RFC 2 step 3, a model writing each lesson from a curriculum, with assembly from authored concepts? | **Decided, yes** (2026-11-28). RFC 2's status says so |
+| Q2 | Opt in explicitly in `course.json`, or infer concept mode from any `needs`? | **Decided: explicitly**, with `"learningPath": { "version": 1 }` (§5.2) |
+| Q3 | How is the frontier ranked? | **Decided: by a weighted score** (§5.5), School's defaults favouring in progress, then locality, then author order; the operator, the course and the learner can each change the weights |
+| Q4 | Session size: two new concepts, at most six quizzes with review, as policy `path/v1` and not part of the format? | Yes |
 | Q5 | Should a faded or missed need ever hold back what depends on it? | No: met is a milestone and never reversed by learning (§5.3) |
 | Q6 | Is "concept" the right word for a learner to read? | Keep "concept" in the format and the docs; the voice reference decides the page's word |
-| Q7 | Should mastery weigh a probe answer differently from a first try after teaching? | Not yet: record `probe` in the snapshot now, decide on evidence |
+| Q7 | Should mastery weigh a probe answer differently from a first try after teaching? | Not now: record `probe` in the snapshot, and decide when the maintainer wants it to count differently |
 | Q8 | Is testing out opt-in per course (**Answer first when I can**), with teaching first by default? | Yes (§5.8) |
+| Q9 | Should a course be able to limit which presets its learners see, as RFC 12 lets a course limit teaching styles? | No: a course sets default weights; the learner may always choose any preset (C4) |
+| Q10 | Are the three presets of Table 5.11 the right ones, and should a learner ever set raw weights? | These three to start; raw weights only through the CLI, for authors |
 
-_Table 10.1. Open questions. Q1a decides whether the rest of this RFC goes ahead; Q2 and Q3 reverse v0.1.0's recommendations on the reviews' evidence._
+_Table 10.1. Decisions and open questions. Q3's decision is what made the weights a setting rather than a debate about one ranking._
 
-In short: Q1a first, then the smaller choices, most of which stage 1's evidence will answer better than argument.
+In short: the direction, the opt-in and the ranking are decided; the rest are smaller choices with recommendations.
 
 ## 11. Decision
 
-Not decided. The maintainer named the idea on 2026-11-28 and asked for it to be written down. Three external reviews of v0.1.0 approved the architecture and withheld approval of implementation pending a semantic revision, which v0.2.0 is. Under the plan of 2026-11-27, M5 (flyingrobots/school#428) is three weeks of real study before RFC tasks beyond the first slice are decided. If Q1a is answered yes, RFC 2's status and `docs/README.md` should say that step 3 is replaced. If Q1b is answered yes, tasks 0 to 5 and 9 can be filed as their own milestone, and tasks 6 to 8 wait for M5. The decision is recorded on flyingrobots/school#433.
+Partly decided, on 2026-11-28, by the maintainer. Q1: a learning path replaces RFC 2 step 3, and RFC 2 says so. Q2: courses opt in explicitly. Q3: the frontier is ranked by a weighted score whose weights School, the operator, the course and the learner can each set, which the maintainer proposed in answer to the ranking question. [ADR 10](../adr/0010-no-evidence-gates.md) removed v0.2.0's wait for M5's study, so the tasks in §7 can be filed now. Q4 to Q10 are open. The decisions are recorded on flyingrobots/school#433.
 
 ## Appendix A: Review response
 
@@ -609,7 +647,7 @@ Three external reviews of v0.1.0 arrived on 2026-11-28. All three said ENHANCE: 
 
 | Finding | Reviews | Outcome |
 | --- | --- | --- |
-| Q1: assemble, don't generate | 1, 2, 3 | Kept; split into Q1a and Q1b as review 2 suggested |
+| Q1: assemble, don't generate | 1, 2, 3 | Kept, and decided by the maintainer in v0.3.0. v0.2.0 split it into Q1a and Q1b as review 2 suggested; Q1b, waiting for M5, was dropped under ADR 10 |
 | Explicit opt-in instead of inferring it from `needs` | 1, 2 | Adopted as `learningPath: { version: 1 }` (§5.2). Review 3 preferred inference with a clearer error; not adopted, since one local key changing every quiz's rules is the surprise to avoid. Review 2's `format: 2` alternative was not adopted: the format versions the block language, and the path is an optional contract within it |
 | Met versus retention; is met monotonic? | 1, 2 | Adopted: met is a milestone that only a course revision can reverse (§5.3) |
 | Rank rule 1 serves a settling concept that cannot settle today | 1, 2 | Adopted, verified against the 20-hour delay: the five classes (Table 5.7), with settling quizzes returning through due review |
@@ -623,20 +661,20 @@ Three external reviews of v0.1.0 arrived on 2026-11-28. All three said ENHANCE: 
 | Stronger acceptance tests | 1 | Adopted (Table 7.2) |
 | Contradictory frontmatter status | 1 | Fixed |
 | Testing out lets a guess skip teaching for good | 2 | Adopted with the remediation rule (§5.8). Review 2's alternative, at least two quizzes per concept to test out, was not adopted: it pushes authors to add quizzes for the rule's sake |
-| Record the probe in the snapshot | 2 | Adopted (Table 5.12); weighting left to Q7 |
+| Record the probe in the snapshot | 2 | Adopted (Table 5.15); weighting left to Q7 |
 | Testing out folded by default ambushes beginners | 3 | Adopted: teaching first by default, answer first by choice (§5.8) |
 | The `school:path` encounter's lifecycle | 3 | Adopted, and found to be a real defect: resume keys on the written page, so a replan would start a new encounter (§5.6) |
 | Prose-only sections | 2, 3 | Adopted as rule 10, a note, and `ref` composition (§5.2). Review 2's warning on concepts with fewer than two quizzes was not adopted, for the reason above |
-| Rank by locality, not breadth | 2, 3 | Adopted (Table 5.8). Review 1's alternative, distinct unmet descendants, was not adopted: it is still a throughput heuristic, and the goal now does the pruning |
-| Quiz-count cap on session size | 2, 3 | Adopted in `path/v1` (Table 5.9). Review 1's study budget is out of scope until there is data |
+| Rank by locality, not breadth | 2, 3 | Adopted as School's default weights (Table 5.9). Review 1's alternative, distinct unmet descendants, is the `reach` feature, weight 0 by default and on in the **Open up the most** preset (v0.3.0) |
+| Quiz-count cap on session size | 2, 3 | Adopted in `path/v1` (Table 5.12). Review 1's study budget is out of scope until there is data |
 | Structured reasons, rendered into words | 1 | Adopted (Listing 5.5) |
 | A pure scheduler apart from page assembly | 1 | Adopted (§5.5) |
 | Transitive-redundancy warning | 3 | Adopted as rule 9 |
 | The authoring contract for concepts | 1 | Adopted (§5.14) |
 | Don't lean on Taskalisk for ranking | 2 | Adopted: the analogy now holds for structure only (§5.5) |
-| Figure and table disagree (16 nodes, 22 concepts) | 2 | Fixed: Back to School has 20 teaching sections and 7 Practice sections; the figure reads 16 concepts, and Table 5.14 uses 16 |
-| Shadow path and `school path --explain` | 2 | Adopted as stage 1 (§7) |
-| Don't file tasks 2 to 4 before M5 | 2 | Adopted in a different form: stage 1 reads and shadows during M5; serving waits for its evidence |
+| Figure and table disagree (16 nodes, 22 concepts) | 2 | Fixed: Back to School has 20 teaching sections and 7 Practice sections; the figure reads 16 concepts, and Table 5.17 uses 16 |
+| Shadow path and `school path --explain` | 2 | `school path --explain` adopted (task 5). Shadow plans were adopted in v0.2.0 and removed in v0.3.0 under ADR 10: with no course data, they would have measured nothing |
+| Don't file tasks 2 to 4 before M5 | 2 | Adopted in v0.2.0 as staging; reversed in v0.3.0 by ADR 10, which drops every wait for study |
 | Encounters must carry the course | 2 | Verified: they do (§5.6) |
 | Graph picture, counterfactual previews, placement sweeps, interleaving, curriculum report, replaying policies, "as above" lint, `school check --graph` | 1, 2, 3 | Kept as later ideas (§8) |
 

@@ -4,7 +4,7 @@ author: "Claude (Opus 5.5), agent-written at the maintainer's request. Not yet r
 created: 2026-11-22
 updated: 2026-11-22
 version: 0.4.1
-status: "Draft. A second round of two external reviews (2026-11-22) approved starting steps 0–2 and required changes to steps 3–4; v0.3.0 makes them. v0.4.0 records the maintainer's decisions on results (Q3, and results in words). Builds on flyingrobots/school at commit a959505."
+status: "Draft. A second round of two external reviews (2026-11-22) approved starting steps 0–2 and required changes to steps 3–4; v0.3.0 makes them. v0.4.0 records the maintainer's decisions on results (Q3, and results in words). Step 3 (a curriculum and lessons prepared through the bridge) is replaced by RFC 14, Learning Path, decided by the maintainer 2026-11-28. Builds on flyingrobots/school at commit a959505."
 supersedes: "RFC 2 v0.1.0, 'How to Build School', which is split into this RFC, RFC 3 and the architecture reference."
 ---
 
@@ -24,7 +24,7 @@ them is what clears a course.
 
 | Change | Status | Why |
 | --- | --- | --- |
-| A course ships a curriculum, not finished lessons | Decided | Lessons tailored to one learner's evidence cannot be shared, and their rationale is private |
+| A course ships a curriculum, not finished lessons | Decided; replaced 2026-11-28 by [RFC 14](0014-learning-path.md): a course ships authored concepts, and School assembles each learner's sessions from them | Lessons tailored to one learner's evidence cannot be shared, and their rationale is private |
 | The server prepares lessons and quizzes ahead of time into learner state | Decided | The next lesson responds to evidence; a learner never waits on a model |
 | Exams are declared in the course; passing them completes it | Decided | Measurement must mean the same thing for every learner and every attempt |
 | The record captures assistance (hints, model-answer reveals) from the first real study | Proposed | RFC 1 requires it; without it an aided answer looks like one with no recorded aid |
