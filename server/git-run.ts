@@ -19,7 +19,10 @@
 //   `GitRunError`, `refused-config`) before git starts. This guards School's own callers against a
 //   mistake; neither passes anything a repository or URL chooses as a key or a leading argument.
 // - The process starts in its own process group with a time limit. Stopping it (the time limit, a
-//   refused output, a caller's `watch`) kills the whole group, so no helper outlives it.
+//   refused output, a caller's `watch`) kills the whole group, so no helper git started in it
+//   outlives it. A process that leaves the group (a new session) is not stopped, and one that also
+//   keeps git's output open holds the call past its time limit; git's own helpers do not do this.
+//   Being its own group, git also gets no Ctrl-C meant for School's terminal.
 // - Output is capped: stdout is refused once past `maxStdout` (or handed over chunk by chunk to
 //   `onChunk`, which may stop git by throwing), and stderr is truncated at `maxStderr`.
 //
