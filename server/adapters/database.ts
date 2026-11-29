@@ -371,6 +371,12 @@ export async function migrateRecord(url: string, appPassword: string, onApplied?
   try {
     const conn = await reservedConnection(pool);
     try {
+      // Neither role can alter both roles, so a URL that logs in as either is refused before the
+      // runner reads or writes anything (flyingrobots/school#359).
+      const login = (await conn.query<{ u: string }>("SELECT session_user AS u")).rows[0]?.u;
+      if (login === OWNER || login === APP || login === owner) {
+        throw new Error(`SCHOOL_MIGRATE_URL logs in as ${login}; give the migrate job the superuser's URL`);
+      }
       const { applied } = await migrate(conn, undefined, onApplied);
       const who = (await conn.query<{ u: string }>("SELECT current_user AS u")).rows[0]?.u;
       if (who === OWNER || who === APP) throw new Error(`the migration connection ended as ${who}`);
