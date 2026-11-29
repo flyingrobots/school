@@ -31,7 +31,7 @@ them is what clears a course.
 | Generated lessons are untrusted content: inert Markdown and typed blocks only, every answer key quoted from a source | Proposed | A model now writes what the learner's browser renders, and what the record counts as correct |
 | Exam attempts and completion are append-only events | Proposed | Keeps the record's rule that nothing is updated or deleted, and a completion survives a later edit to the exam |
 | Delayed review (`due-review`) is the first learning feature once real use begins | Proposed | It is the evidence that most predicts retention |
-| Work is gated on evidence of real use, not on the calendar | Proposed | Two weeks with one lesson proves little |
+| Work is gated on evidence of real use, not on the calendar | Superseded by [ADR 10](../adr/0010-no-evidence-gates.md) (2026-11-28) | Two weeks with one lesson proves little; three weeks with one learner on unfinished courses proves little too, so no work waits on study |
 | SQLite is retired: the record moves to Postgres functions, PGlite in tests, types from Wesley ([RFC 3](0003-postgres-functions-and-generated-types.md)) | Decided | One store; real study and new tables are born in Postgres |
 
 This RFC answers three external reviews of v0.1.0, the maintainer's own feedback, and two
@@ -399,6 +399,8 @@ In short: delayed review is the first learning feature once real study begins, a
 says why it came back.
 
 ## 6. Order of work and evidence gates
+
+> **Superseded 2026-11-28 by [ADR 10](../adr/0010-no-evidence-gates.md):** no step waits on evidence of real use any more. The order below stands as the order the work was built in; its gates are not prerequisites.
 
 Each step starts only when the evidence from the step before exists. Calendar time alone is never a
 gate.
