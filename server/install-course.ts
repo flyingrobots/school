@@ -30,8 +30,11 @@
 // `courses/` is never served before it is recorded; a crash between the move and the record leaves
 // a folder no row names, which `sweepCourses` deletes at the next start.
 //
-// These checks hold against a change made to staging before each one runs. They are not a lock: a
-// process that can write the course store can still change a file between the check of step 4 and
+// Who can change the store: only School's own user or root, which `storeProblem` checks at start
+// (Node has no renameat or unlinkat, so a parent swapped for a symlink between a check and a step
+// would be followed; a process that could make the swap could have School move or delete folders
+// outside the store). The checks below narrow mistakes; they are not a lock: a
+// process running as School's user can still change a file between the check of step 4 and
 // the record, which is then recorded with step 4's digest, or change `courses/` after the install;
 // the course list's fingerprint and digest find either (docs/topics/architecture/README.md, the
 // course list). Just before step 5 the install's folder is lstat'ed again and must have the device
@@ -43,8 +46,8 @@
 // `courseInstaller` runs one install at a time, so two installs of one preview, or of one name, do
 // not race between the name check and the record: the second sees what the first did. One School
 // process writes one store; the record's own answer covers anything else.
-import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { checkCourse } from "./check-course.ts";
 import { CourseInstall, CourseName, type InstallResult } from "./core/model.ts";
@@ -264,11 +267,38 @@ export function courseInstaller(sources: InstallSources): (body: unknown) => Pro
 }
 
 /**
- * Why the course store is not School's alone, in words, or null: see the round-3 review of
- * flyingrobots/school#362. Not implemented yet.
+ * Why the course store is not School's alone, in words, or null (the round-3 review of
+ * flyingrobots/school#362). Every step that moves, deletes or walks a path in the store checks it
+ * with lstat first, but Node has no renameat or unlinkat, so a parent swapped for a symlink between
+ * the check and the step is followed. That is closed by who can make the swap: the store, its
+ * `staging/` and its `courses/` must be real folders of School's own user that no other user can
+ * write, and every folder above the store must be School's user's or root's and not writable by
+ * others, unless it has the sticky bit (as /tmp has), where no user can rename another's entry. Then
+ * only School's own user, or root, can swap anything in the store, and either can already do whatever
+ * School does. `uid` is School's user; undefined (no POSIX users) checks nothing.
  */
-export function storeProblem(_store: string, _uid: number | undefined = process.getuid?.()): string | null {
-  return null;
+export function storeProblem(store: string, uid: number | undefined = process.getuid?.()): string | null {
+  if (uid === undefined) return null;
+  const writable = (mode: number) => (mode & 0o022) !== 0;
+  const own = (p: string, what: string): string | null => {
+    const s = lstatSync(p, { throwIfNoEntry: false });
+    if (s === undefined) return null; // School makes it, as its own user
+    if (s.isSymbolicLink()) return `${what} (${p}) is a symlink; it must be a real folder`;
+    if (!s.isDirectory()) return `${what} (${p}) is not a folder`;
+    if (s.uid !== uid) return `${what} (${p}) belongs to user ${s.uid}, not to School's user ${uid}`;
+    if (writable(s.mode)) return `${what} (${p}) can be written by users other than School's`;
+    return null;
+  };
+  const problem = own(store, "the course store") ?? own(join(store, "staging"), "the course store's staging/") ?? own(join(store, "courses"), "the course store's courses/");
+  if (problem !== null) return problem;
+  let above = dirname(store);
+  while (!existsSync(above) && dirname(above) !== above) above = dirname(above);
+  for (let a = realpathSync(above); ; a = dirname(a)) {
+    const s = statSync(a);
+    if (s.uid !== uid && s.uid !== 0) return `the folder ${a} above the course store belongs to user ${s.uid}, neither School's user ${uid} nor root`;
+    if (writable(s.mode) && (s.mode & 0o1000) === 0) return `the folder ${a} above the course store can be written by users other than School's, so they could replace the store`;
+    if (dirname(a) === a) return null;
+  }
 }
 
 /**

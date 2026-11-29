@@ -20,7 +20,7 @@ import { agentOrder, agentTest } from "./agents.ts";
 import { authoringStatus } from "./skill.ts";
 import { feedbackSpeech, lessonSpeech, SEGMENT, SpeakRequest, toSpeech, UTTERANCE } from "./speak.ts";
 import { PREVIEW_TTL_MS, previewInstall, sweepStaging, type PreviewAnswer, type Previews } from "./install-preview.ts";
-import { courseInstaller, installStatus, sweepCourses, type InstallAnswer } from "./install-course.ts";
+import { courseInstaller, installStatus, storeProblem, sweepCourses, type InstallAnswer } from "./install-course.ts";
 
 let config;
 let bridgeCfg;
@@ -129,6 +129,15 @@ const school = createSchool({ record: postgresRecord(database.sql), grader, cloc
 // read from the store (server/install-preview.ts), so no preview outlives a restart.
 const STORE = config.store;
 const previews: Previews = new Map();
+// The store must be School's alone before anything in it is swept (storeProblem, server/install-course.ts),
+// and everything School makes in it stays so: no group or other write bit, whatever umask School got.
+process.umask(process.umask() | 0o022);
+const storeRefused = STORE === null ? null : storeProblem(STORE);
+if (storeRefused !== null) {
+  console.error(`school: ${storeRefused}. The course store (SCHOOL_COURSE_STORE) must be writable by School's user alone, so no other process can move what School installs; for example, chmod go-w it.`);
+  await database.close();
+  process.exit(2);
+}
 if (STORE !== null) {
   sweepStaging(STORE, Date.now(), previews, true);
   setInterval(() => sweepStaging(STORE, Date.now(), previews), PREVIEW_TTL_MS / 6).unref();
