@@ -313,12 +313,20 @@ function remove(work: string): void {
     rmSync(work, { recursive: true, force: true });
     return;
   } catch {}
-  unlock(work);
-  if (process.platform === "darwin") {
-    // The owner may also set a file's user-immutable or append-only flag, or a deny-delete ACL;
-    // the owner may clear them again. chflags and chmod -R do not follow symlinks by default.
-    Bun.spawnSync(["/usr/bin/chflags", "-R", "0", work], { stdout: "ignore", stderr: "ignore" });
-    Bun.spawnSync(["/bin/chmod", "-R", "-N", work], { stdout: "ignore", stderr: "ignore" });
+  // Each pass takes away what it can reach; a lock can hide another (an immutable folder over one
+  // at mode 000), so it runs until removal succeeds or a pass changes nothing more.
+  for (let pass = 0; pass < 8; pass++) {
+    if (process.platform === "darwin") {
+      // The owner may also set a file's user-immutable or append-only flag, or a deny-delete or
+      // deny-list ACL, and may always clear them. chflags and chmod -R do not follow symlinks.
+      Bun.spawnSync(["/usr/bin/chflags", "-R", "0", work], { stdout: "ignore", stderr: "ignore" });
+      Bun.spawnSync(["/bin/chmod", "-R", "-N", work], { stdout: "ignore", stderr: "ignore" });
+    }
+    unlock(work);
+    try {
+      rmSync(work, { recursive: true, force: true });
+      return;
+    } catch {}
   }
   rmSync(work, { recursive: true, force: true });
 }
@@ -326,14 +334,19 @@ function remove(work: string): void {
 /**
  * Make `path` and every folder under it the owner's to list, enter and change, never following a
  * link. lchmod (macOS) changes a link that replaced a folder since the lstat, not its target; where
- * there is none (Linux), only a process that left the agent's group could make that swap.
+ * there is none (Linux), only a process that left the agent's group could make that swap. A folder
+ * it cannot change or list is passed over, not the walk ended: the next pass may reach it.
  */
 function unlock(path: string): void {
   try {
     if (!lstatSync(path).isDirectory()) return;
-    (typeof lchmodSync === "function" ? lchmodSync : chmodSync)(path, 0o700);
-    for (const name of readdirSync(path)) unlock(join(path, name));
-  } catch {}
+  } catch {
+    return;
+  }
+  try { (typeof lchmodSync === "function" ? lchmodSync : chmodSync)(path, 0o700); } catch {}
+  let names: string[] = [];
+  try { names = readdirSync(path); } catch {}
+  for (const name of names) unlock(join(path, name));
 }
 
 type Collected = { ok: true; files: CourseFile[]; bytes: number } | { ok: false; refusal: Refusal };
