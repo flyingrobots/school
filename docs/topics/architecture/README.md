@@ -23,7 +23,7 @@ proposed; for that, read [RFC 2](../../rfc/0002-lessons-written-for-each-learner
 | [The pinned skill](#the-pinned-skill) | The `school` skill an authoring agent is given, its manifest digest, and when authoring is off |
 | [The hexagon](#the-hexagon) | The core, its ports and the adapters that implement them |
 | [The learning record](#the-learning-record) | Tables, rules, encounters, what the rules do and do not guarantee |
-| [The bridge](#the-bridge) | How explanations are graded |
+| [The bridge](#the-bridge) | How explanations are graded, and how a question about a passage is answered |
 | [The web app](#the-web-app) | What exists of the interface |
 | [Trust and known defects](#trust-and-known-defects) | What School assumes, and what is broken; fetching a course repository and previewing an install |
 | [Configuration](#configuration) | Every environment variable |
@@ -86,7 +86,8 @@ JSON API.
 | GET | `/api/activity?days=14&tz=` | Each course's `trusted`, its study days in the last `days` (1 to 60), and how many questions come back on each day ahead, as days in `tz`; and its `quizzes` and `mastery`, how many of them are `notStarted`, `settling`, `holding` and `faded` at the server's clock ([the home page](../home-page/README.md#how-each-course-is-holding)) |
 | GET | `/api/showcase` | What's ahead: every lesson with a quiz not yet answered correctly, with its hook ([a course's folder](../course-format/README.md#a-lessons-hook)) and its course's `trusted` |
 | GET | `/api/courses/:c` | One course: its `name`, `title`, `trusted`, `summary`, `author`, `license` and `format` (null when not declared), lessons with correct-quiz counts and `mastery`, how many of each lesson's quizzes are `notStarted`, `settling`, `holding` and `faded` at the server's clock ([the course page](../course-page/README.md#each-lessons-mastery)), reference documents. Lessons that cannot be read are `lessons: null` with the reason in `lessonsError`, still a 200 with the reference documents. An installed course that is listed but not served answers the same shape with `reference: []`, and its lessons and reference files answer 404 |
-| GET | `/api/courses/:c/lessons/:id` | One lesson; `?view=web` (the default) opens or resumes an encounter, `?view=slides` records nothing. The web view answers only School's own `fetch()`: a request whose `Sec-Fetch-Site` is not `same-origin` or whose `Sec-Fetch-Dest` is not `empty`, such as an image or a link from another page, is refused (403) and opens nothing; one with neither header, as over plain HTTP on a name other than localhost, is answered ([trust](#trust-and-known-defects)). `?aid=1` declares that the client records every exposure it shows, so the encounter is opened with aid tracking 1; absent, it is untracked and its aid unknown. Any other `aid` value is refused (400). `?tz=` is the zone a review reason names its day in |
+| GET | `/api/courses/:c/lessons/:id` | One lesson, read: `{ course, view, lesson, prev, next, hasReference }`, `view` `web` (the default) or `slides` (`?view=`). It writes nothing to the record and opens no encounter in either view; the web view's encounter is opened with the POST below (flyingrobots/school#321). An unknown `?view=` reads the web view, and `aid` and `tz` are not read, so a bad value of either is ignored rather than refused |
+| POST | `/api/courses/:c/lessons/:id` | Opens the lesson in the web view: opens or resumes the learner's encounter, and answers with the GET's fields, `lesson` being what the encounter snapshotted (a review section included), and `encounterId`, `answers`, `explanations` and `review`. Opening again resumes the same encounter. The body is not read; send `{}`. `?aid=1` declares that the client records every exposure it shows, so the encounter is opened with aid tracking 1; absent, it is untracked and its aid unknown. Any other `aid` value is refused (400), as is a `?view=` other than `web`. `?tz=` is the zone a review reason names its day in |
 | POST | `/api/answer` | Records a quiz answer |
 | POST | `/api/explanation` | Saves an explanation, before any grading |
 | POST | `/api/grade` | One grading attempt through the bridge |
@@ -99,6 +100,8 @@ JSON API.
 | GET, POST | `/api/settings/agents` | The bridge's agents as its file declares them; a POST only reorders them and switches them on or off |
 | POST | `/api/settings/agents/test` | Runs one declared agent for real |
 | POST | `/api/installs/preview` | `{url, commit}`: fetches, extracts and checks one commit of a course repository in the course store's `staging/`, and answers what was found, the suggested name and any progress already under it; `courses/` and the record are unchanged ([previewing an install](#previewing-an-install)). A refusal is a 422 with its stage and reason, a malformed body 400, and no course store 503. Refused when `Sec-Fetch-Site` is present and is not `same-origin`: 403 `{ status: "forbidden", error }`. A failure that is not a refusal (the store or the record) is 500 `{ status: "failed", error }`, with the reason in School's log and the preview's folder deleted |
+| POST | `/api/ask` | A question about a passage of a lesson: `{ course, lesson, conversationId, questionId, encounterId, blockId, passage, text }`, `blockId` and `passage` only on a conversation's first question. The passage is checked against the lesson, the question and its `ai-help` exposure are stored, and the answer streams as `application/x-ndjson` ([asking about a passage](#asking-about-a-passage)). A passage not in the lesson, a malformed body, a question the record rejects or a lesson too long to send with the question is 400; a resent or conflicting question id 409; a course in safe mode 403; no bridge 503 with the reason |
+| GET | `/api/courses/:c/lessons/:id/conversations` | The lesson's conversations from the record (`school.lesson_conversations`), in `seq` order, each with its passage, its questions in `seq` order and their replies. An unknown course is 404 |
 | POST | `/api/speak` | `{ course, lesson }` or `{ feedback: true }`, never text: the server builds the text and submits it to AI-TTS through the bridge; `{ id, state, segments }`. No bridge, or no daemon, is a 503 with the reason ([reading aloud](../reading-aloud/README.md)) |
 | GET | `/api/speak/:id` | That reading's progress, each segment ready or not |
 | GET | `/api/speak/:id/segments/:n` | One segment's WAV, with byte ranges |
@@ -107,7 +110,7 @@ JSON API.
 | GET | `/courses/:c/reference/*` | A course's reference files, contained in its folder after resolving symlinks. An untrusted course's are sandboxed ([trust](#trust-and-known-defects)) |
 | GET | `/<mount>/*` | A mount's files, contained in its folder after resolving symlinks. Never sandboxed, so no mount may reach an untrusted course's folder: startup refuses one that does ([trust](#trust-and-known-defects)) |
 
-`tz` (flyingrobots/school#178) is the learner's IANA time zone, which the web app sends from the browser on every request whose answer names a day: `/api/activity`, `/api/review` and a lesson opened in the web view. A zone chosen in Settings (`/api/settings/time-zone`, flyingrobots/school#181) wins over `tz`. Without either, the server uses its own zone, which is UTC under Docker. A `tz` that is not a zone is refused (400).
+`tz` (flyingrobots/school#178) is the learner's IANA time zone, which the web app sends from the browser on every request whose answer names a day: `/api/activity`, `/api/review` and the POST that opens a lesson. A zone chosen in Settings (`/api/settings/time-zone`, flyingrobots/school#181) wins over `tz`. Without either, the server uses its own zone, which is UTC under Docker. A `tz` that is not a zone is refused (400).
 
 Before any route, the server refuses with a 403 every request whose `Host` header is not one of
 its names: `127.0.0.1`, `localhost`, `::1`, `HOST` when it is a real name, and the names in
@@ -117,7 +120,10 @@ through DNS rebinding, which still sends its own name as the Host
 
 Every `POST` under `/api/` must also carry `Content-Type: application/json` and is refused when
 the browser says it is cross-site. That forces a CORS preflight the server never answers, which
-stops an ordinary cross-site page from writing.
+stops an ordinary cross-site page from writing. The guard rests on the content type, not on
+headers the browser may leave out, so it holds on every origin, plain HTTP on a tailnet name
+included. No GET writes to the record, since any page can make one with an `<img>`: opening a
+lesson, the one GET that used to, is the POST above (flyingrobots/school#321).
 
 No endpoint can set an agent's command. `POST /api/settings/agents` forwards only each agent's
 name and on/off switch, and the bridge's `PUT /config` accepts only a reordering of the agents
@@ -483,7 +489,7 @@ locks, so it refuses to run under anything but READ COMMITTED.
 port's `recordReply`, stores the one reply: `stored`, `duplicate`, `conflict`, or `rejected` for no
 such question. `school.lesson_conversations(course, lesson)`, the port's `lessonConversations`,
 reads a lesson's conversations in `seq` order, each with its questions in `seq` order and their
-replies. Nothing calls them over HTTP yet.
+replies. `POST /api/ask` and `GET /api/courses/:c/lessons/:id/conversations` call them ([asking about a passage](#asking-about-a-passage)).
 
 **Figure 3. The learning record's tables**
 
@@ -773,12 +779,12 @@ throws before the failure is stored ([flyingrobots/school#17](https://github.com
 | Property | Today |
 | --- | --- |
 | Agents | Command templates, tried in order; output must match the response schema. One that is missing, cannot be started (its attempt says `could not start <program> (<code>)`), fails or answers off-schema hands over to the next. Declared, commands included, only in the bridge's file on the host. |
-| Isolation | No shell, an empty working folder, the process tree killed on timeout and when the bridge is stopped (SIGTERM or SIGINT). A child that leaves the agent's process group (`setsid`) is outside that tree and survives both. This is not filesystem confinement: an agent can do whatever its own command allows. |
+| Isolation | No shell, an empty working folder, the process tree killed on timeout and when the bridge is stopped (SIGTERM or SIGINT). A child that leaves the agent's process group (`setsid`) is outside that tree and survives both, though the bridge stops reading the agent's pipes 500 ms after a kill, so it cannot hold a queue. This is not filesystem confinement: an agent can do whatever its own command allows. |
 | Local or hosted | Agents are launched locally; whether inference is local depends on the agent. A hosted CLI sends the prompt and the explanation over the network. |
 | Grading | Fidelity, completeness, accessibility, each `meets`, `partly` or `misses`, or insufficient evidence; quoted contradictions are checked to exist in the source, not to support the criticism |
 
-The bridge also answers a learner's question about a passage, for the server route RFC 6 plans
-(flyingrobots/school#227): `POST /ask` takes `{ prompt, deadline_ms }` and answers
+The bridge also answers a learner's question about a passage, for the server's `POST /api/ask`
+([asking about a passage](#asking-about-a-passage)): `POST /ask` takes `{ prompt, deadline_ms }` and answers
 `application/x-ndjson`, one `{"type":"delta","text"}` line for each piece of the answer as the
 agent writes it, then one `{"type":"end"}` line with `status`, `agent`, `usage` (the token
 counts), `error` and every attempt. Its agents are a separate `ask` list in the bridge's file,
@@ -790,9 +796,8 @@ ends the reply as failed, so an answer never changes voice partway through. That
 Code retrying its request after the first delta (an `api_retry` line or a second `message_start`),
 which would stream the answer again: the agent is killed and the reply fails; a retry before any
 delta is ignored. A caller that hangs up stops the agent, and `agent` in the end line is null
-unless the caller received some of that agent's words. After a kill the bridge waits 500 ms for
-the agent's pipes to close, then stops reading them, so a child that left the process group cannot
-hold the queue. The cases are in the [test plan](test-plan.md#asking-the-bridge-a-question).
+unless the caller received some of that agent's words. The cases are in the
+[test plan](test-plan.md#asking-the-bridge-a-question).
 
 Every kill, of a grading agent or a question's, sends SIGKILL to the agent's process group and
 sends it again every 50 ms until the pipes close, for at most 500 ms. A child the agent forks just
@@ -801,6 +806,9 @@ either queue. The sweep stops by 500 ms because once the group is empty its numb
 and a kill that lands after the pipes have closed starts no sweep: it ends the agent alone, never
 its group. Group numbers 0 and 1 are never swept
 (flyingrobots/school#285; the cases are in the [test plan](test-plan.md#killing-an-agent-flyingrobotsschool285)).
+After any kill the bridge waits 500 ms for the agent's pipes to close, then stops reading them: a
+child that left the process group (`setsid`) is out of every sweep's reach and is left running,
+but it cannot hold either queue, and the next agent runs (flyingrobots/school#349).
 
 The bridge also reads aloud: it hands text the server built to the AI-TTS daemon on the host's
 Unix socket, for synthesis only, and serves the audio back for the browser to play
@@ -836,6 +844,41 @@ and a signal kill are outside this: they are not lines. Every line names its pub
 and carries the process's `run` id; `--help`, `--schema` and `--human` are in
 [the programs' output](../program-output/README.md#the-bridge) (flyingrobots/school#135).
 
+### Asking about a passage
+
+`POST /api/ask` (`server/ask.ts`, RFC 6 §5.3, flyingrobots/school#227) answers a learner's question about a passage of a lesson through the bridge's `POST /ask`, and keeps the question, its aid and the answer in the record. The order is what makes the record honest: the question and its aid are stored before any model is asked, and the answer is stored after, whether or not the browser is still there.
+
+| Step | What happens |
+| --- | --- |
+| The passage | A first question's passage must occur in the lesson as written, beginning in the block it names: in that block, or a section's title or any block inside it, and running on as far as it likes. The lesson is read as [reading aloud](../reading-aloud/README.md) reads it, compared in Unicode NFC, ignoring case, runs of whitespace and curly quotes. HTML comments are not part of it. So a passage holding markup, a quiz choice, a `why`, a model answer, an explain source or a nest diagram is never in it (400). A later question names no passage; its conversation's is used, and it must be a conversation of this lesson whose passage is in this lesson as written, checked again in the same way (400): the record files a conversation under its encounter's lesson, which may not be the lesson its first question named. A question or passage holding U+0000, which Postgres text cannot store, is refused (400) |
+| The prompt | The lesson as reading aloud says it, as sources: its opening under the lesson's id, and each top-level section under its own id. No quiz choice, `why`, model answer, explain source or nest diagram. Then the course's reference documents, given whole up to 100,000 characters and after that only their titles; the conversation's earlier turns from the record; and the passage and the question inside tags marked as the learner's text, with `&`, `<` and `>` escaped so they cannot open or close a tag; the earlier turns' text is escaped the same way. The whole prompt is built before anything is stored and kept within the bridge's 200,000 characters (`MAX_PROMPT`, written in `server/ask.ts` as `BRIDGE_MAX_PROMPT` and checked against `bridge/bridge.ts` by a test): when it is over, the oldest earlier turns are dropped, whole turns, until it fits, and the prompt says earlier turns were left out. When the lesson, the passage and the question alone do not fit, the answer is 400 in words that invite a shorter lesson, and nothing is stored. The agent is asked to end with a `<sources>` block listing the id and exact words of each source it used |
+| No bridge | 503 with the reason, and nothing stored |
+| The record | `school.ask` stores the question and its `ai-help` exposure in one transaction. `rejected` is 400 (an untracked or unknown encounter, for instance); `duplicate` and `conflict` are 409, and the bridge is not asked again; a duplicate whose question has no reply stored yet (its answer still streaming, or a failure between the two) says so, and that the answer may still come. A question the record files under another lesson than the one named is stored with a failed reply and answered 400 |
+| The bridge | `POST /ask` with the server's token and `redirect: "error"`, deadline `SCHOOL_BRIDGE_DEADLINE_MS`. A bridge that cannot be reached is 503, one that refuses the token 502, one with no `/ask` (older than asking) 503, any other refusal 502; each in words, with the reply stored as failed |
+| The stream | Each `delta` is passed on as it arrives, except the `<sources>` block: the end of a delta that could begin it is held back until the next delta shows whether it does, so the block never reaches the page |
+| The quotes | Each quote is checked to occur in the source it names, by grading's check (`quoteFound` in `server/core/school.ts`, which `checkQuotes` uses). Every quote is stored with `checked`; the page is sent only the checked ones |
+| The reply | `school.record_reply` stores the answer as shown, its quotes, the agent and the token counts, or a failure with whatever text reached the page. A browser that goes away stops nothing: the bridge's answer is read to its end and stored |
+
+_Table 2. The steps of `POST /api/ask`, in order, so the first that refuses answers: a lesson too long to send is 400 even with no bridge, and a resend whose conversation has since grown past the cap is 400, not 409. Everything before the stream answers in JSON; from the first line on, the answer is NDJSON._
+
+The answer is one JSON object per line, each checked by the `AskLine` schema in `server/ask.ts`. The lines come in the order of Table 3.
+
+| `type` | Fields | When |
+| --- | --- | --- |
+| `stored` | `conversationId`, `questionId` | First: the question and its exposure are in the record |
+| `delta` | `text` | Each piece of the answer as it is written |
+| `sources` | `sources`: `{ sourceId, title, quote }` for each checked quote | Once the answer is stored |
+| `done` | `agent`: the agent that answered | Last, after `sources` |
+| `failed` | `error`, in words | Last, instead of `sources` and `done`, when the answer failed or could not be stored |
+
+_Table 3. The lines of `POST /api/ask`'s answer. A page reads `stored` first and then exactly one of `done` or `failed` last; a stream that ends with neither (the server stopped, or the connection was cut) has no reply the page can trust, and the lesson's conversations, read again, say what the record holds. Once the stream has begun the status is 200, so a failed answer is told by its `failed` line, not by the status._
+
+`GET /api/courses/:c/lessons/:id/conversations` answers the lesson's conversations as the record holds them (`Conversation` in `server/core/model.ts`), in `seq` order: each `{ conversationId, blockId, passage, seq, at, questions }`, and each question `{ questionId, encounterId, text, seq, exposureSeq, at, reply }`, where `reply` is null until stored, then `{ status, error, text, sources, agent, model, usage, seq, at }`.
+
+A course in [safe mode](#trust-and-known-defects) is not asked about (403): its text would go into an agent's prompt, and RFC 6 §7 keeps a stranger's course text out of the prompt until asking is sandboxed. The cases are in the [test plan](test-plan.md#asking-about-a-passage-on-the-server).
+
+In short: the record holds the question and its aid before the model runs, the prompt holds no answer, and the reply is kept whoever is still listening.
+
 ## The web app
 
 `web/` is a stock shadcn/ui app on Vite and React, themed from theme-book through the
@@ -867,7 +910,7 @@ is currently broken.
 | --- | --- |
 | Everyone who can reach it | No login: anyone on the tailnet or localhost can use the API, including settings |
 | Trusted courses (`SCHOOL_COURSES`, `SCHOOL_COURSE`) | Their files render on School's origin with School's authority, which includes the settings API and the bridge that runs the learner's agents. RFC 1 decided installed courses are trusted code. |
-| Untrusted courses (`SCHOOL_UNTRUSTED_COURSES`) | Not trusted with School's authority: they are served in safe mode, and their files cannot run script on School's origin (below) |
+| Untrusted courses (`SCHOOL_UNTRUSTED_COURSES`) | Not trusted with School's authority: they are served in safe mode, their files cannot run script on School's origin (below), and they cannot be asked about, since their text would go into an agent's prompt ([asking about a passage](#asking-about-a-passage)) |
 | Installed courses ([the course list](#the-course-list)) | Untrusted, and served in safe mode, unless the record's latest trust choice for that install trusts them; an update is a new install, so it starts untrusted |
 | Configured agents | They run with the learner's account on the host, under their own commands' limits |
 
@@ -880,9 +923,9 @@ An untrusted course is served in safe mode (flyingrobots/school#210, RFC 4 step 
 
 What a sandboxed document can still cause in School, with no script and no form:
 
-- **GETs, which change nothing except one lesson open.** An `<img>`, a stylesheet link or a link the learner follows makes a GET to any School address, and School answers it, but the document cannot read the reply. Every GET is a read except the lesson in the web view, which opens an encounter. That one answers only School's own `fetch()`, `Sec-Fetch-Site: same-origin` with `Sec-Fetch-Dest: empty` (flyingrobots/school#306). A sandboxed document's requests are `cross-site`, since its origin is opaque, and an image's destination is `image`, so the request is refused (403) and the record gains nothing. The check protects School reached over `localhost` or HTTPS only. Browsers send `Sec-Fetch-*` only to potentially trustworthy origins, so over plain `http://` on another name, such as the phone reaching School by a tailnet name in `SCHOOL_ALLOWED_HOSTS`, the guard sees no headers and answers the request: it is inert there. A browser that sends no fetch metadata at all gets no check either; Chrome and Edge have sent it since 2020, Firefox since 2021 and Safari since 16.4 (2023). The complete fix is to open a lesson with a POST, which the write guard already covers; it is tracked as a follow-up issue. The work of answering a GET, such as reading the record or a lesson file, is still done.
+- **GETs, which change nothing.** An `<img>`, a stylesheet link or a link the learner follows makes a GET to any School address, and School answers it, but the document cannot read the reply. Every GET is a read, the lesson's included: opening a lesson's encounter is a JSON POST (flyingrobots/school#321). This holds on every origin. It does not depend on fetch metadata, which browsers send only to potentially trustworthy origins and so never over plain `http://` on another name, such as the phone reaching School by a tailnet name in `SCHOOL_ALLOWED_HOSTS`. `server/lesson-open.test.ts` checks that a GET of every route in the table above leaves every row of the record as it was. `web/test/lesson-open.test.ts` checks the same in Chrome: a sandboxed page's images that address a lesson open no encounter, over loopback and over plain HTTP on `school.test`, where Chrome sends them no `Sec-Fetch-Site`. The work of answering a GET, such as reading the record or a lesson file, is still done.
 - **A School page the learner opens.** A link the learner follows to one of School's pages, such as `/courses/:c/lessons/:l`, opens that page as a new document on School's origin, outside the sandbox. It then acts as it always does: the lesson page opens the learner's encounter. That encounter is one the learner opened by following the link, as from any other site.
-- **Nothing that writes otherwise.** Every other change to the record or settings is a POST or PUT, which needs a JSON body the document cannot send.
+- **Nothing that writes.** Every change to the record or settings is a POST or PUT, which needs a JSON body the document cannot send.
 
 Other JSON replies also carry course-written strings without those headers: `/api/showcase`, `/api/resume`, `/api/review`, `/api/feedback` and `/api/activity` hold course and lesson titles, questions, teasers and prompts, and `/api/showcase` holds hook figures. Each mixes several courses, so each item that carries a course's text gives that course's `trusted` (flyingrobots/school#272): every item of `/api/showcase` and `/api/review`, each course of `/api/activity`, the `/api/feedback` reply, and an `/api/resume` reply that names a course. An item whose course is no longer served gives `false`. A JSON reply runs nothing when opened, and the web app shows those strings as React text, never parsed as HTML. `web/test/home-untrusted.test.ts` checks that in Chrome: over an untrusted course whose every string holds the cross-site scripting corpus, each place on the home page that shows one (the hero, a lesson still ahead, the feedback, a question ready for another look and its popover, the timeline and a chosen day, the sidebar) shows every payload as plain text, no payload runs, and nothing on the page could run script. With one of them rendered as HTML instead (tried with a question ready for another look), every case fails and the payloads run.
 
@@ -904,7 +947,7 @@ The identity check misses one case: a mount made after School started, since the
 
 ### Fetching a course repository
 
-`fetchCommit` (`server/fetch-commit.ts`, RFC 7 §6) fetches one commit of a course repository into a new bare repository, `<staging>/repo.git`, and answers the commit's full hash. The [install preview](#previewing-an-install) calls it with a staging folder under the course store. The URL and the server are hostile, so School checks the commit, then the URL, then the host's addresses, then the staging folder, and only then runs git. Table 2 lists the rules in that order, and the first rule broken gives the refusal. Any refusal deletes the staging folder, or never makes it. Every git process, here and in extraction, runs through one hardened runner, `server/git-run.ts` (flyingrobots/school#314): a fresh environment, the system and global configuration off, `core.hooksPath=/dev/null`, `GIT_CEILING_DIRECTORIES`, `--git-dir` for every command but `init`, a time limit with a process-group kill, and capped output. The runner refuses the configuration and arguments it knows would override its always-on flags: a key naming one, an include, an alias, a `hook.*` key (git 2.54 and later run a hook declared there whatever `core.hooksPath` says), or an option before git's command. The flags set those three keys and no more: a caller can still ask for what they do not cover, such as `fetch.recurseSubmodules`, and owns that choice. The runner guards School's own callers against a mistake, and is not a sandbox for configuration anyone else chooses. A new git caller uses it rather than starting git itself. `server/git-run.test.ts` pins the exact environment, and every flag each caller passes before git's command except fetching's address pin, which that test's URL (an address) does not use, and its CA file, which only tests supply; FETCH-19 shows the pin is used.
+`fetchCommit` (`server/fetch-commit.ts`, RFC 7 §6) fetches one commit of a course repository into a new bare repository, `<staging>/repo.git`, and answers the commit's full hash. The [install preview](#previewing-an-install) calls it with a staging folder under the course store. The URL and the server are hostile, so School checks the commit, then the URL, then the host's addresses, then the staging folder, and only then runs git. Table 4 lists the rules in that order, and the first rule broken gives the refusal. Any refusal deletes the staging folder, or never makes it. Every git process, here and in extraction, runs through one hardened runner, `server/git-run.ts` (flyingrobots/school#314): a fresh environment, the system and global configuration off, `core.hooksPath=/dev/null`, `GIT_CEILING_DIRECTORIES`, `--git-dir` for every command but `init`, a time limit with a process-group kill, and capped output. The runner refuses the configuration and arguments it knows would override its always-on flags: a key naming one, an include, an alias, a `hook.*` key (git 2.54 and later run a hook declared there whatever `core.hooksPath` says), or an option before git's command. The flags set those three keys and no more: a caller can still ask for what they do not cover, such as `fetch.recurseSubmodules`, and owns that choice. The runner guards School's own callers against a mistake, and is not a sandbox for configuration anyone else chooses. A new git caller uses it rather than starting git itself. `server/git-run.test.ts` pins the exact environment, and every flag each caller passes before git's command except fetching's address pin, which that test's URL (an address) does not use, and its CA file, which only tests supply; FETCH-19 shows the pin is used.
 
 | Rule | Refused with |
 | --- | --- |
@@ -921,9 +964,9 @@ The identity check misses one case: a mount made after School started, since the
 | Each git process finishes within 60 seconds. The fetched repository stays within 64 MiB on disk: School measures it every 100 ms while git runs and again when git ends (RFC 7 Table 6.2). Passing either limit kills git's whole process group | `timeout`, `too-large` |
 | git fetches the commit, and the object is a commit, not a tree or blob | `git-failed`, `not-a-commit` |
 
-_Table 2. What `fetchCommit` checks, in the order the code checks it. Every refusal carries a sentence naming what was refused._
+_Table 4. What `fetchCommit` checks, in the order the code checks it. Every refusal carries a sentence naming what was refused._
 
-git is pinned to the addresses School checked. `http.curloptResolve=HOST:443:ADDRESS[,ADDRESS]` hands them to libcurl, so git never looks the host up again, and a second answer from DNS (rebinding) is never used. Only a plain host name can be pinned this way: libcurl reads a name starting with `-` as "remove this entry", so Table 2 refuses such a name before any lookup. Redirects are not followed (`http.followRedirects=false`), because a redirect could lead to a host or port the pin does not cover. git runs with a fresh environment: no system or global configuration, `HOME` set to the staging folder (so no `.netrc`), `GIT_TERMINAL_PROMPT=0`, no askpass, an empty `credential.helper`, an empty `http.proxy` (which also overrides a proxy in the environment), `core.hooksPath=/dev/null`, `transfer.fsckObjects`, no submodules, and `git init --bare --template=`. The bare repository is made first. Every later git command, `ls-remote` included, names that repository with `--git-dir` and starts in it, and `GIT_CEILING_DIRECTORIES` stops git looking above the staging folder. So a git repository around the course store adds no configuration, such as a header, a URL rewrite or a proxy. The fetch is `git fetch --depth=1 --no-tags --no-recurse-submodules <url> <hash>`, so the repository holds that one commit and nothing is checked out. `refs/heads/course` then points at the commit, so nothing prunes it before it is read. When git exits, School kills its process group, so no helper it started outlives it. A host that will not serve a commit by its hash fails as `git-failed`, with git's own message.
+git is pinned to the addresses School checked. `http.curloptResolve=HOST:443:ADDRESS[,ADDRESS]` hands them to libcurl, so git never looks the host up again, and a second answer from DNS (rebinding) is never used. Only a plain host name can be pinned this way: libcurl reads a name starting with `-` as "remove this entry", so Table 4 refuses such a name before any lookup. Redirects are not followed (`http.followRedirects=false`), because a redirect could lead to a host or port the pin does not cover. git runs with a fresh environment: no system or global configuration, `HOME` set to the staging folder (so no `.netrc`), `GIT_TERMINAL_PROMPT=0`, no askpass, an empty `credential.helper`, an empty `http.proxy` (which also overrides a proxy in the environment), `core.hooksPath=/dev/null`, `transfer.fsckObjects`, no submodules, and `git init --bare --template=`. The bare repository is made first. Every later git command, `ls-remote` included, names that repository with `--git-dir` and starts in it, and `GIT_CEILING_DIRECTORIES` stops git looking above the staging folder. So a git repository around the course store adds no configuration, such as a header, a URL rewrite or a proxy. The fetch is `git fetch --depth=1 --no-tags --no-recurse-submodules <url> <hash>`, so the repository holds that one commit and nothing is checked out. `refs/heads/course` then points at the commit, so nothing prunes it before it is read. When git exits, School kills its process group, so no helper it started outlives it. A host that will not serve a commit by its hash fails as `git-failed`, with git's own message.
 
 The request names only the URL, the commit and the staging folder. The git program, the network (resolver, address check, ports, CA file) and the limits are a separate second argument, `FetchTesting`. Only tests pass it, to reach a local server, and no route may build it from a client's input.
 
@@ -944,7 +987,7 @@ A refusal at any stage deletes the preview's folder and answers 422. This one is
   "message": "0001-places-worth-twice.json > places-worth-twice > places-practice > places-q-worth: exactly one choice must be correct" }
 ```
 
-`stage` is `fetch`, `extract` or `check`. `reason` is the fetch's reason (Table 2), the extraction's (`unsafe-name`, `case-collision`, `symlink`, `submodule`, `lfs-pointer`, `too-many-files`, `file-too-large`, `total-too-large`, `path-too-long`, `too-deep`, `not-a-commit`, `bad-destination`, `timeout`, `git-failed`), or `invalid` for the check. `path` is the tree path or course file it concerns, or null. `message` is the stage's own sentence, git's error output included for `git-failed`, with any path inside the store made relative to the course. It is text from the server and from git, and a client shows it as text, never as HTML.
+`stage` is `fetch`, `extract` or `check`. `reason` is the fetch's reason (Table 4), the extraction's (`unsafe-name`, `case-collision`, `symlink`, `submodule`, `lfs-pointer`, `too-many-files`, `file-too-large`, `total-too-large`, `path-too-long`, `too-deep`, `not-a-commit`, `bad-destination`, `timeout`, `git-failed`), or `invalid` for the check. `path` is the tree path or course file it concerns, or null. `message` is the stage's own sentence, git's error output included for `git-failed`, with any path inside the store made relative to the course. It is text from the server and from git, and a client shows it as text, never as HTML.
 
 A course that passes answers 200. This is the example course as PREVIEW-1 and PREVIEW-12 check it, with progress already under its name; the URL is illustrative, and the preview id and hash are shortened:
 

@@ -4,7 +4,7 @@ author: "Claude (Opus 5.5), agent-written at the maintainer's request. Not yet r
 created: 2026-11-22
 updated: 2026-11-22
 version: 0.4.1
-status: "Draft. A second round of two external reviews (2026-11-22) approved starting steps 0–2 and required changes to steps 3–4; v0.3.0 makes them. v0.4.0 records the maintainer's decisions on results (Q3, and results in words). Builds on flyingrobots/school at commit a959505."
+status: "Draft. A second round of two external reviews (2026-11-22) approved starting steps 0–2 and required changes to steps 3–4; v0.3.0 makes them. v0.4.0 records the maintainer's decisions on results (Q3, and results in words). Step 3 (a curriculum and lessons prepared through the bridge) is replaced by RFC 14, Learning Path, decided by the maintainer 2026-11-28. Builds on flyingrobots/school at commit a959505."
 supersedes: "RFC 2 v0.1.0, 'How to Build School', which is split into this RFC, RFC 3 and the architecture reference."
 ---
 
@@ -24,14 +24,14 @@ them is what clears a course.
 
 | Change | Status | Why |
 | --- | --- | --- |
-| A course ships a curriculum, not finished lessons | Decided | Lessons tailored to one learner's evidence cannot be shared, and their rationale is private |
+| A course ships a curriculum, not finished lessons | Decided; replaced 2026-11-28 by [RFC 14](0014-learning-path.md): a course ships authored concepts, and School assembles each learner's sessions from them | Lessons tailored to one learner's evidence cannot be shared, and their rationale is private |
 | The server prepares lessons and quizzes ahead of time into learner state | Decided | The next lesson responds to evidence; a learner never waits on a model |
 | Exams are declared in the course; passing them completes it | Decided | Measurement must mean the same thing for every learner and every attempt |
 | The record captures assistance (hints, model-answer reveals) from the first real study | Proposed | RFC 1 requires it; without it an aided answer looks like one with no recorded aid |
 | Generated lessons are untrusted content: inert Markdown and typed blocks only, every answer key quoted from a source | Proposed | A model now writes what the learner's browser renders, and what the record counts as correct |
 | Exam attempts and completion are append-only events | Proposed | Keeps the record's rule that nothing is updated or deleted, and a completion survives a later edit to the exam |
 | Delayed review (`due-review`) is the first learning feature once real use begins | Proposed | It is the evidence that most predicts retention |
-| Work is gated on evidence of real use, not on the calendar | Proposed | Two weeks with one lesson proves little |
+| Work is gated on evidence of real use, not on the calendar | Superseded by [ADR 10](../adr/0010-no-evidence-gates.md) (2026-11-28) | Two weeks with one lesson proves little; three weeks with one learner on unfinished courses proves little too, so no work waits on study |
 | SQLite is retired: the record moves to Postgres functions, PGlite in tests, types from Wesley ([RFC 3](0003-postgres-functions-and-generated-types.md)) | Decided | One store; real study and new tables are born in Postgres |
 
 This RFC answers three external reviews of v0.1.0, the maintainer's own feedback, and two
@@ -399,6 +399,8 @@ In short: delayed review is the first learning feature once real study begins, a
 says why it came back.
 
 ## 6. Order of work and evidence gates
+
+> **Superseded 2026-11-28 by [ADR 10](../adr/0010-no-evidence-gates.md):** no step waits on evidence of real use any more. The order below stands as the order the work was built in; its gates are not prerequisites.
 
 Each step starts only when the evidence from the step before exists. Calendar time alone is never a
 gate.
