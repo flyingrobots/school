@@ -309,10 +309,17 @@ describe.skipIf(TEST_POSTGRES_URL === undefined)("School with its record unreach
       return { path: p, status: res.status, json: res.headers.get("content-type")?.startsWith("application/json") ?? false, trace: /\n\s+at /.test(body) };
     };
     const reference = await fetch(`${s.url}/courses/own/reference/page.html`);
-    const routes = await Promise.all(["/api/courses", "/api/courses/own", "/api/courses/own/lessons/l1?view=slides", "/api/resume"].map(answer));
-    expect({ reference: reference.status, body: await reference.text(), routes }).toEqual({
+    const routes = await Promise.all(["/api/courses", "/api/courses/own", "/api/resume"].map(answer));
+    // The lesson GET reads only the course's files since flyingrobots/school#321, so it still answers;
+    // opening the lesson writes to the record, so the POST is the route that answers 503.
+    const read = await answer("/api/courses/own/lessons/l1?view=slides");
+    const opening = await openLesson(s.url, "own", "l1", "?aid=1");
+    const opened = { status: opening.status, json: opening.headers.get("content-type")?.startsWith("application/json") ?? false, trace: /\n\s+at /.test(await opening.text()) };
+    expect({ reference: reference.status, body: await reference.text(), routes, read, opened }).toEqual({
       reference: 200, body: "<p>page</p>",
-      routes: ["/api/courses", "/api/courses/own", "/api/courses/own/lessons/l1?view=slides", "/api/resume"].map((path) => ({ path, status: 503, json: true, trace: false })),
+      routes: ["/api/courses", "/api/courses/own", "/api/resume"].map((path) => ({ path, status: 503, json: true, trace: false })),
+      read: { path: "/api/courses/own/lessons/l1?view=slides", status: 200, json: true, trace: false },
+      opened: { status: 503, json: true, trace: false },
     });
   }, timeout(1) + 30_000);
 });
