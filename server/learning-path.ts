@@ -40,7 +40,8 @@ const childrenOf = (b: Block): Block[] => (b.type === "page" || b.type === "sect
 /**
  * Checks the learning path of a loaded course against RFC 14 Table 5.2 and Table 5.3. Returns null for a
  * course that does not opt in (`decl` null) and declares no `needs`, and the path otherwise. Throws a
- * PathError when School would refuse the course: rules 1 to 7, checked in that order, the first problem found.
+ * PathError when School would refuse the course under rules 1 to 7, for the first problem found. They are checked
+ * in the order 6, 7, 1, 2, 3, 5, 4: the opt-in, then the limits before anything walks the graph, then the graph.
  */
 export function checkLearningPath(library: Library, decl: LearningPathDecl | null): LearningPath | null {
   const { pages, files, writtenIn, byId } = library;
@@ -72,17 +73,39 @@ export function checkLearningPath(library: Library, decl: LearningPathDecl | nul
   if (concepts.length === 0) refuse("course.json", `"learningPath" is declared, but no section declares "needs", so the course has no concept; give each concept a "needs" list ([] for none)`);
 
   // Rule 7: the limits, before anything walks the graph.
-  if (concepts.length > MAX_CONCEPTS) refuse(null, `the course has ${concepts.length} concepts, more than the ${MAX_CONCEPTS} an opted-in course may have`);
+  // Each refusal names the first concept past the limit, in the author's order.
+  const past = concepts[MAX_CONCEPTS];
+  if (past !== undefined) {
+    refuse(fileOf(past.id), `${past.id}: the course has ${concepts.length} concepts, more than the ${MAX_CONCEPTS} an opted-in course may have; concept "${past.id}" is the first past the limit`);
+  }
   const needCount = concepts.reduce((n, c) => n + c.needs.length, 0);
-  if (needCount > MAX_NEEDS) refuse(null, `the course's concepts declare ${needCount} needs, more than the ${MAX_NEEDS} an opted-in course may have`);
+  if (needCount > MAX_NEEDS) {
+    let running = 0;
+    // The total is past the limit, so some concept's needs take the running count past it.
+    const over = concepts.find((c) => (running += c.needs.length) > MAX_NEEDS);
+    if (over !== undefined) refuse(fileOf(over.id), `${over.id}: the course's concepts declare ${needCount} needs, more than the ${MAX_NEEDS} an opted-in course may have; concept "${over.id}"'s needs pass the limit`);
+  }
 
-  // Rule 1: a concept sits directly in a page, wherever it is written or placed by ref.
+  // Rule 1: a concept sits directly in a lesson's page, wherever it is written or placed by ref. First, no
+  // container but a lesson's own page holds one: not a section, and not a page nested in a lesson.
+  const roots = new Set<Block>(pages);
   for (const container of byId.values()) {
-    if (container.type !== "section") continue;
+    if ((container.type !== "page" && container.type !== "section") || roots.has(container)) continue;
     for (const c of container.children) {
       if (isConcept(c)) refuse(fileOf(container.id), `${c.id}: concept "${c.id}" must be directly inside a lesson's page, not inside "${container.id}"`);
     }
   }
+  // Then no concept reaches another through what it holds, as when a lesson's page is placed in a concept by ref.
+  const reached = new Set<Block>();
+  const within = (b: Block, outer: string): void => {
+    if (reached.has(b)) return;
+    reached.add(b);
+    for (const c of childrenOf(b)) {
+      if (isConcept(c)) refuse(fileOf(outer), `${c.id}: concept "${c.id}" must be directly inside a lesson's page, not inside concept "${outer}"`);
+      within(c, outer);
+    }
+  };
+  for (const c of concepts) within(c, c.id);
 
   // Rule 2: every need names a concept.
   for (const c of concepts) {
@@ -164,16 +187,24 @@ export function checkLearningPath(library: Library, decl: LearningPathDecl | nul
         findings.push({ severity: "warning", rule: 8, file, id: c.id, message: `concept "${c.id}" shows quiz "${q}", which concept "${o}" owns, but does not need "${o}"` });
       }
     }
-    // Rule 9: a need that another of its needs already implies.
+    // Rule 9: a need that another of its needs already implies. The graph is acyclic, so a need is never its own
+    // ancestor: it is redundant exactly when it is an ancestor of the needs taken together, and only then is the
+    // need that implies it looked for.
+    const implied = new Set<string>();
+    for (const need of c.needs) for (const a of ancestorsOf(need)) implied.add(a);
     for (const need of c.needs) {
+      if (!implied.has(need)) continue;
       const via = c.needs.find((other) => other !== need && ancestorsOf(other).has(need));
       if (via !== undefined) findings.push({ severity: "warning", rule: 9, file, id: c.id, message: `concept "${c.id}" needs "${need}", which its need "${via}" already needs` });
     }
   }
-  // Rule 10: a section on a page that is not a concept is seen only in the lesson view.
+  // Rule 10: a section on a page that is not a concept is seen only in the lesson view. Noted once, at the first
+  // page it is on, however many pages show it.
+  const noted = new Set<string>();
   for (const p of pages) {
     for (const s of childrenOf(p)) {
-      if (s.type === "section" && !isConcept(s)) {
+      if (s.type === "section" && !isConcept(s) && !noted.has(s.id)) {
+        noted.add(s.id);
         findings.push({ severity: "note", rule: 10, file: fileOf(p.id), id: s.id,
           message: `section "${s.id}" is not a concept, so a learner on the path will not see it; make it part of a concept, or ref its blocks from one` });
       }
