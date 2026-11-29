@@ -809,7 +809,8 @@ yet: the server's side is a later RFC 9 task. `POST /author` takes a JSON body (
 application/json`, with the bridge's bearer token like every route)
 `{ prompt, files, guide, deadline_ms }`. `prompt` is 1 to 200,000 characters. `files` and `guide`
 are each a list of at least one `{ path, base64 }`, and each list is held to RFC 7's limits on its
-own. `deadline_ms`, optional, is a positive whole number of milliseconds, counted from when the
+own. The whole body is also held to Bun's default of 128 MiB, so both lists near their limits at
+once (base64 adds a third) are answered 413 with no body. `deadline_ms`, optional, is a positive whole number of milliseconds, counted from when the
 draft leaves the queue: a running agent is killed when it passes, and no further agent is started. A body that breaks any
 of these rules, or layer 1 below, is answered 400 with `{ "status": "invalid", "error" }` and
 nothing runs; a wrong token is 401, another method 405, and a body not declared JSON 415. Any other
@@ -843,7 +844,7 @@ and 3)._
 | Layer | What the bridge does |
 | --- | --- |
 | Before anything is written | Refuses (400) a path that is absolute, empty, holds `..`, `.`, an empty part, a backslash or a NUL, names a file twice under the extractor's full case folding (as APFS does: `s` and `ſ`, `σ` and `ς`), or names a file and a folder the same, a guide path holding a line break (the guide's manifest has one line a file), and content that is not padded base64; and RFC 7's limits: 2,000 files, 8 MiB each, 64 MiB in all, paths of 255 bytes at most 8 folders deep |
-| What comes back | After the agent exits and its process group is killed, walks `course/` with `lstat`, never following a link, and returns only regular files under `course.json`, `lessons/`, `reference/`, `OBJECTIVES.md` and `RESOURCES.md`. A symlink, a file that is neither regular nor a folder, an entry it cannot read or look up (`unreadable`), a `course/` that is not a folder, or a limit passed refuses the draft and names the path (null for `course/` itself, for a missing `course/`, and for the file count and the total size, which no one path passes); anything else, in `course/` or outside it, is not returned. A folder the agent locked (`chmod 000`) is made the owner's again so the working folder is still deleted |
+| What comes back | After the agent exits and its process group is killed, walks `course/` with `lstat`, never following a link, and returns only regular files under `course.json`, `lessons/`, `reference/`, `OBJECTIVES.md` and `RESOURCES.md`. A symlink, a file that is neither regular nor a folder, an entry it cannot read or look up (`unreadable`), a `course/` that is not a folder, or a limit passed refuses the draft and names the path (null for `course/` itself, for a missing `course/`, and for the file count and the total size, which no one path passes); anything else, in `course/` or outside it, is not returned. A folder the agent locked (`chmod 000`), and on macOS a file flag (`chflags uchg`) or deny-delete ACL it set, is taken away again so the working folder is still deleted |
 
 _Table 2. The two layers of confinement in the bridge itself (RFC 9 Table 5.2, layers 1 and 4).
 The server is to check the returned files again with RFC 7's extractor._

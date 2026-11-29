@@ -307,13 +307,19 @@ export function removeWorkFolders(): void {
   workFolders.clear();
 }
 
-/** Delete the working folder, first giving back what the agent took away: a folder it locked (chmod 000) is not left behind. */
+/** Delete the working folder, first giving back what the agent took away: a folder it locked (chmod 000), and on macOS a flag or ACL it set, is not left behind. */
 function remove(work: string): void {
   try {
     rmSync(work, { recursive: true, force: true });
     return;
   } catch {}
   unlock(work);
+  if (process.platform === "darwin") {
+    // The owner may also set a file's user-immutable or append-only flag, or a deny-delete ACL;
+    // the owner may clear them again. chflags and chmod -R do not follow symlinks by default.
+    Bun.spawnSync(["/usr/bin/chflags", "-R", "0", work], { stdout: "ignore", stderr: "ignore" });
+    Bun.spawnSync(["/bin/chmod", "-R", "-N", work], { stdout: "ignore", stderr: "ignore" });
+  }
   rmSync(work, { recursive: true, force: true });
 }
 
