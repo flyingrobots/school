@@ -86,7 +86,8 @@ JSON API.
 | GET | `/api/activity?days=14&tz=` | Each course's `trusted`, its study days in the last `days` (1 to 60), and how many questions come back on each day ahead, as days in `tz`; and its `quizzes` and `mastery`, how many of them are `notStarted`, `settling`, `holding` and `faded` at the server's clock ([the home page](../home-page/README.md#how-each-course-is-holding)) |
 | GET | `/api/showcase` | What's ahead: every lesson with a quiz not yet answered correctly, with its hook ([a course's folder](../course-format/README.md#a-lessons-hook)) and its course's `trusted` |
 | GET | `/api/courses/:c` | One course: its `name`, `title`, `trusted`, `summary`, `author`, `license` and `format` (null when not declared), lessons with correct-quiz counts and `mastery`, how many of each lesson's quizzes are `notStarted`, `settling`, `holding` and `faded` at the server's clock ([the course page](../course-page/README.md#each-lessons-mastery)), reference documents. Lessons that cannot be read are `lessons: null` with the reason in `lessonsError`, still a 200 with the reference documents. An installed course that is listed but not served answers the same shape with `reference: []`, and its lessons and reference files answer 404 |
-| GET | `/api/courses/:c/lessons/:id` | One lesson; `?view=web` (the default) opens or resumes an encounter, `?view=slides` records nothing. The web view answers only School's own `fetch()`: a request whose `Sec-Fetch-Site` is not `same-origin` or whose `Sec-Fetch-Dest` is not `empty`, such as an image or a link from another page, is refused (403) and opens nothing; one with neither header, as over plain HTTP on a name other than localhost, is answered ([trust](#trust-and-known-defects)). `?aid=1` declares that the client records every exposure it shows, so the encounter is opened with aid tracking 1; absent, it is untracked and its aid unknown. Any other `aid` value is refused (400). `?tz=` is the zone a review reason names its day in |
+| GET | `/api/courses/:c/lessons/:id` | One lesson, read: `{ course, view, lesson, prev, next, hasReference }`, `view` `web` (the default) or `slides` (`?view=`). It writes nothing to the record and opens no encounter in either view; the web view's encounter is opened with the POST below (flyingrobots/school#321). An unknown `?view=` reads the web view, and `aid` and `tz` are not read, so a bad value of either is ignored rather than refused |
+| POST | `/api/courses/:c/lessons/:id` | Opens the lesson in the web view: opens or resumes the learner's encounter, and answers with the GET's fields, `lesson` being what the encounter snapshotted (a review section included), and `encounterId`, `answers`, `explanations` and `review`. Opening again resumes the same encounter. The body is not read; send `{}`. `?aid=1` declares that the client records every exposure it shows, so the encounter is opened with aid tracking 1; absent, it is untracked and its aid unknown. Any other `aid` value is refused (400), as is a `?view=` other than `web`. `?tz=` is the zone a review reason names its day in |
 | POST | `/api/answer` | Records a quiz answer |
 | POST | `/api/explanation` | Saves an explanation, before any grading |
 | POST | `/api/grade` | One grading attempt through the bridge |
@@ -108,7 +109,7 @@ JSON API.
 | GET | `/courses/:c/reference/*` | A course's reference files, contained in its folder after resolving symlinks. An untrusted course's are sandboxed ([trust](#trust-and-known-defects)) |
 | GET | `/<mount>/*` | A mount's files, contained in its folder after resolving symlinks. Never sandboxed, so no mount may reach an untrusted course's folder: startup refuses one that does ([trust](#trust-and-known-defects)) |
 
-`tz` (flyingrobots/school#178) is the learner's IANA time zone, which the web app sends from the browser on every request whose answer names a day: `/api/activity`, `/api/review` and a lesson opened in the web view. A zone chosen in Settings (`/api/settings/time-zone`, flyingrobots/school#181) wins over `tz`. Without either, the server uses its own zone, which is UTC under Docker. A `tz` that is not a zone is refused (400).
+`tz` (flyingrobots/school#178) is the learner's IANA time zone, which the web app sends from the browser on every request whose answer names a day: `/api/activity`, `/api/review` and the POST that opens a lesson. A zone chosen in Settings (`/api/settings/time-zone`, flyingrobots/school#181) wins over `tz`. Without either, the server uses its own zone, which is UTC under Docker. A `tz` that is not a zone is refused (400).
 
 Before any route, the server refuses with a 403 every request whose `Host` header is not one of
 its names: `127.0.0.1`, `localhost`, `::1`, `HOST` when it is a real name, and the names in
@@ -118,7 +119,10 @@ through DNS rebinding, which still sends its own name as the Host
 
 Every `POST` under `/api/` must also carry `Content-Type: application/json` and is refused when
 the browser says it is cross-site. That forces a CORS preflight the server never answers, which
-stops an ordinary cross-site page from writing.
+stops an ordinary cross-site page from writing. The guard rests on the content type, not on
+headers the browser may leave out, so it holds on every origin, plain HTTP on a tailnet name
+included. No GET writes to the record, since any page can make one with an `<img>`: opening a
+lesson, the one GET that used to, is the POST above (flyingrobots/school#321).
 
 No endpoint can set an agent's command. `POST /api/settings/agents` forwards only each agent's
 name and on/off switch, and the bridge's `PUT /config` accepts only a reordering of the agents
@@ -781,7 +785,7 @@ throws before the failure is stored ([flyingrobots/school#17](https://github.com
 | Property | Today |
 | --- | --- |
 | Agents | Command templates, tried in order; output must match the response schema. One that is missing, cannot be started (its attempt says `could not start <program> (<code>)`), fails or answers off-schema hands over to the next. Declared, commands included, only in the bridge's file on the host. |
-| Isolation | No shell, an empty working folder, the process tree killed on timeout and when the bridge is stopped (SIGTERM or SIGINT). A child that leaves the agent's process group (`setsid`) is outside that tree and survives both. This is not filesystem confinement: an agent can do whatever its own command allows. |
+| Isolation | No shell, an empty working folder, the process tree killed on timeout and when the bridge is stopped (SIGTERM or SIGINT). A child that leaves the agent's process group (`setsid`) is outside that tree and survives both, though the bridge stops reading the agent's pipes 500 ms after a kill, so it cannot hold a queue. This is not filesystem confinement: an agent can do whatever its own command allows. |
 | Local or hosted | Agents are launched locally; whether inference is local depends on the agent. A hosted CLI sends the prompt and the explanation over the network. |
 | Grading | Fidelity, completeness, accessibility, each `meets`, `partly` or `misses`, or insufficient evidence; quoted contradictions are checked to exist in the source, not to support the criticism |
 
@@ -798,9 +802,8 @@ ends the reply as failed, so an answer never changes voice partway through. That
 Code retrying its request after the first delta (an `api_retry` line or a second `message_start`),
 which would stream the answer again: the agent is killed and the reply fails; a retry before any
 delta is ignored. A caller that hangs up stops the agent, and `agent` in the end line is null
-unless the caller received some of that agent's words. After a kill the bridge waits 500 ms for
-the agent's pipes to close, then stops reading them, so a child that left the process group cannot
-hold the queue. The cases are in the [test plan](test-plan.md#asking-the-bridge-a-question).
+unless the caller received some of that agent's words. The cases are in the
+[test plan](test-plan.md#asking-the-bridge-a-question).
 
 Every kill, of a grading agent or a question's, sends SIGKILL to the agent's process group and
 sends it again every 50 ms until the pipes close, for at most 500 ms. A child the agent forks just
@@ -809,6 +812,9 @@ either queue. The sweep stops by 500 ms because once the group is empty its numb
 and a kill that lands after the pipes have closed starts no sweep: it ends the agent alone, never
 its group. Group numbers 0 and 1 are never swept
 (flyingrobots/school#285; the cases are in the [test plan](test-plan.md#killing-an-agent-flyingrobotsschool285)).
+After any kill the bridge waits 500 ms for the agent's pipes to close, then stops reading them: a
+child that left the process group (`setsid`) is out of every sweep's reach and is left running,
+but it cannot hold either queue, and the next agent runs (flyingrobots/school#349).
 
 The bridge also reads aloud: it hands text the server built to the AI-TTS daemon on the host's
 Unix socket, for synthesis only, and serves the audio back for the browser to play
@@ -888,9 +894,9 @@ An untrusted course is served in safe mode (flyingrobots/school#210, RFC 4 step 
 
 What a sandboxed document can still cause in School, with no script and no form:
 
-- **GETs, which change nothing except one lesson open.** An `<img>`, a stylesheet link or a link the learner follows makes a GET to any School address, and School answers it, but the document cannot read the reply. Every GET is a read except the lesson in the web view, which opens an encounter. That one answers only School's own `fetch()`, `Sec-Fetch-Site: same-origin` with `Sec-Fetch-Dest: empty` (flyingrobots/school#306). A sandboxed document's requests are `cross-site`, since its origin is opaque, and an image's destination is `image`, so the request is refused (403) and the record gains nothing. The check protects School reached over `localhost` or HTTPS only. Browsers send `Sec-Fetch-*` only to potentially trustworthy origins, so over plain `http://` on another name, such as the phone reaching School by a tailnet name in `SCHOOL_ALLOWED_HOSTS`, the guard sees no headers and answers the request: it is inert there. A browser that sends no fetch metadata at all gets no check either; Chrome and Edge have sent it since 2020, Firefox since 2021 and Safari since 16.4 (2023). The complete fix is to open a lesson with a POST, which the write guard already covers; it is tracked as a follow-up issue. The work of answering a GET, such as reading the record or a lesson file, is still done.
+- **GETs, which change nothing.** An `<img>`, a stylesheet link or a link the learner follows makes a GET to any School address, and School answers it, but the document cannot read the reply. Every GET is a read, the lesson's included: opening a lesson's encounter is a JSON POST (flyingrobots/school#321). This holds on every origin. It does not depend on fetch metadata, which browsers send only to potentially trustworthy origins and so never over plain `http://` on another name, such as the phone reaching School by a tailnet name in `SCHOOL_ALLOWED_HOSTS`. `server/lesson-open.test.ts` checks that a GET of every route in the table above leaves every row of the record as it was. `web/test/lesson-open.test.ts` checks the same in Chrome: a sandboxed page's images that address a lesson open no encounter, over loopback and over plain HTTP on `school.test`, where Chrome sends them no `Sec-Fetch-Site`. The work of answering a GET, such as reading the record or a lesson file, is still done.
 - **A School page the learner opens.** A link the learner follows to one of School's pages, such as `/courses/:c/lessons/:l`, opens that page as a new document on School's origin, outside the sandbox. It then acts as it always does: the lesson page opens the learner's encounter. That encounter is one the learner opened by following the link, as from any other site.
-- **Nothing that writes otherwise.** Every other change to the record or settings is a POST or PUT, which needs a JSON body the document cannot send.
+- **Nothing that writes.** Every change to the record or settings is a POST or PUT, which needs a JSON body the document cannot send.
 
 Other JSON replies also carry course-written strings without those headers: `/api/showcase`, `/api/resume`, `/api/review`, `/api/feedback` and `/api/activity` hold course and lesson titles, questions, teasers and prompts, and `/api/showcase` holds hook figures. Each mixes several courses, so each item that carries a course's text gives that course's `trusted` (flyingrobots/school#272): every item of `/api/showcase` and `/api/review`, each course of `/api/activity`, the `/api/feedback` reply, and an `/api/resume` reply that names a course. An item whose course is no longer served gives `false`. A JSON reply runs nothing when opened, and the web app shows those strings as React text, never parsed as HTML. `web/test/home-untrusted.test.ts` checks that in Chrome: over an untrusted course whose every string holds the cross-site scripting corpus, each place on the home page that shows one (the hero, a lesson still ahead, the feedback, a question ready for another look and its popover, the timeline and a chosen day, the sidebar) shows every payload as plain text, no payload runs, and nothing on the page could run script. With one of them rendered as HTML instead (tried with a question ready for another look), every case fails and the payloads run.
 
