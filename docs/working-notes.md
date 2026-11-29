@@ -46,6 +46,12 @@ Practical notes for anyone — human or agent — changing the framework.
     superuser, migrates, then `SET ROLE school_app`; it has no login to check. The roles are
     cluster-wide: do not pre-create them with other memberships, and never grant `school_app`
     anything by hand.
+  - The migrate job's advisory locks cover one database, but the roles and `max_connections` are
+    the cluster's, so jobs on other databases of the same server run at the same time. The job keeps
+    to one connection (`new Bun.SQL(url, { max: 1 })`); the bootstrap takes a role that another job
+    created first as created; the role update retries only `tuple concurrently updated`
+    (flyingrobots/school#356; docs/topics/architecture/README.md, "Migrate jobs on one cluster").
+    Anything else that touches a cluster-wide object needs the same care.
   - A migration that grants `school_app` a new function also adds it to `GRANTED_FUNCTIONS` in
     `server/adapters/database.ts`; otherwise the server refuses to start, and
     `server/adapters/app-login.test.ts` fails.
@@ -150,7 +156,10 @@ Practical notes for anyone — human or agent — changing the framework.
 - An agent's command is written only in the bridge's file on its host. `POST /api/settings/agents`
   (and the bridge's `PUT /config` behind it) takes `{ "agents": [{ "name", "enabled" }] }` naming
   every declared agent once, and nothing else; `server/agents.ts` rebuilds the body from those
-  fields so no other field can reach the bridge. Do not add a way to write a command over HTTP.
+  fields so no other field can reach the bridge. The bridge's `PUT /config` also takes
+  `"ask": { "agents": [{ "name", "enabled" }] }` for the ask list, checked the same way, with or
+  without `agents`; a list left out stays as written, and `/health` lists both (`ask` is null with
+  no ask list). The server does not forward `ask` yet. Do not add a way to write a command over HTTP.
 - The bridge token is only ever sent to the address it was saved with. `POST /api/settings/bridge`
   with a new `url` drops a saved token unless the same request gives one, and is refused (409)
   when the token comes from `SCHOOL_BRIDGE_TOKEN`. Every request carrying the token uses
