@@ -470,6 +470,48 @@ describe("POST /api/ask in process, at the bridge's edges", () => {
     expect(asked.length).toBe(count);
   });
 
+  // Oracle: the review of flyingrobots/school#363 (round 2). A conversation the record filed under this
+  // lesson may hold a passage that was checked against another one (an encounter of another course's
+  // lesson with the same block id): a later question checks it against this lesson again.
+  test("a later question whose conversation's passage is not in this lesson is refused (400), with nothing stored and the bridge not asked", async () => {
+    const stored: unknown[] = [];
+    const count = asked.length;
+    const foreign = (q: { conversationId: string; questionId: string; encounterId: string }): Conversation[] =>
+      [{ conversationId: q.conversationId, blockId: "p1", passage: "Tides rise twice a day", seq: 1, at, questions: [] }];
+    const { deps, body, replies } = inProcess({}, foreign);
+    deps.school.ask = async (q) => { stored.push(q); return { status: "stored" }; };
+    const r = await askRoute(deps, { ...body, blockId: null, passage: null });
+    expect(r.status).toBe(400);
+    expect(stored).toEqual([]);
+    expect(replies).toEqual([]);
+    expect(asked.length).toBe(count);
+  });
+
+  // Oracle: the same review. Postgres text holds no U+0000, so a question holding one could never be
+  // stored; it is refused before the record is asked, not answered as a bridge that is down.
+  test.each([["the question", { text: "[plain] Edges\u0000?" }], ["the passage", { passage: "Nothing\u0000stops a planet" }]])("%s holding U+0000 is refused (400), with nothing stored", async (_what, change) => {
+    const stored: unknown[] = [];
+    const { deps, body, replies } = inProcess({}, filedHere);
+    deps.school.ask = async (q) => { stored.push(q); return { status: "stored" }; };
+    const r = await askRoute(deps, { ...body, ...change });
+    expect(r.status).toBe(400);
+    expect(stored).toEqual([]);
+    expect(replies).toEqual([]);
+  });
+
+  // Oracle: the same review. A question stored with no reply (a failure between storing it and its
+  // reply) is not answered again under its id, and the 409 does not say an answer is there.
+  test("a resent question that has no stored reply is a 409 that says it was not answered", async () => {
+    const { deps, body } = inProcess({}, filedHere);
+    deps.school.ask = async () => ({ status: "duplicate" });
+    const r = await askRoute(deps, body);
+    expect(r.status).toBe(409);
+    const { error } = await r.json() as { error: string };
+    expect(error).not.toContain("its answer is with");
+    expect(error).toMatch(/no answer/i);
+    expect(error).not.toMatch(/wrong|attempt|fail|you must|you should/i);
+  });
+
   test("a bridge that refuses School's token is a 502 in words, and the reply is stored as failed", async () => {
     const { deps, body, replies } = inProcess({ bridge: () => ({ url: bridge.url.href.replace(/\/$/, ""), token: "another-token-0123456", deadlineMs: 10_000 }) }, filedHere);
     const r = await askRoute(deps, body);
