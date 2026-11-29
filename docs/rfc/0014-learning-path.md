@@ -2,9 +2,9 @@
 title: "RFC 14: Learning Path"
 author: "Claude (Opus 5.5), agent-written at the maintainer's request. Not yet reviewed by a human."
 created: 2026-11-28
-updated: 2026-11-28
-version: 0.3.0
-status: "Partly decided, on flyingrobots/school#433. The maintainer named the idea, Learning Path, on 2026-11-28, and on the same day decided Q1 (it replaces RFC 2 step 3), Q2 (explicit opt-in) and Q3 (ranking, with weights that School, the operator, the course and the learner can set). Q4 to Q10 remain open. v0.2.0 answered three external reviews of v0.1.0 (Appendix A); v0.3.0 records the decisions, adds weighted ranking (§5.5), and removes the wait for M5's study under ADR 10. Builds on flyingrobots/school at commit 6763d1c."
+updated: 2026-11-29
+version: 0.3.1
+status: "Partly decided, on flyingrobots/school#433. The maintainer named the idea, Learning Path, on 2026-11-28, and on the same day decided Q1 (it replaces RFC 2 step 3), Q2 (explicit opt-in) and Q3 (ranking, with weights that School, the operator, the course and the learner can set). Q4 to Q10 remain open. v0.2.0 answered three external reviews of v0.1.0 (Appendix A); v0.3.0 records the decisions, adds weighted ranking (§5.5), and removes the wait for M5's study under ADR 10. Builds on flyingrobots/school at commit 6763d1c. v0.3.1 corrects three factual slips found while writing task 0's test plan (flyingrobots/school#447): a quiz id in Listing 5.5, Table 5.11's claim about started work, and §5.5's closing summary."
 ---
 
 # RFC 14: Learning Path
@@ -338,7 +338,7 @@ _Table 5.10. The four layers of weights. The learner's choice is never overridde
 | **Follow the author's order** | `locality` 0, `authorOrder` 6, `unlocks` 0, `reach` 0 |
 | **Open up the most** | `locality` 1, `unlocks` 4, `reach` 6 |
 
-_Table 5.11. What a learner can choose. Presets are said in words, never as numbers (C6); every preset keeps `inProgress` at whatever the layers below set, so started work still comes first._
+_Table 5.11. What a learner can choose. Presets are said in words, never as numbers (C6); every preset keeps `inProgress` at whatever the layers below set. With School's defaults below, started work still comes first under **Stay on one thread** and **Follow the author's order**, whose other weights sum to at most 6; under **Open up the most** they sum to 12, more than `inProgress`'s 8, so a Ready concept can outrank one in progress._
 
 The weights are data, not a function anyone can supply. A course is hostile input (RFC 7), so it cannot run code in School. And every choice must be explainable in words (C5), which a fixed set of features allows: the reason names the feature that contributed most to the winning score ("Picked because it builds on *What counts*, which you just reached"). A new feature, or a new kind of preset, is a new policy version, `path/v2`, so a plan always says which rules made it. The plan records the resolved weights and the layer each came from (§5.7).
 
@@ -354,7 +354,7 @@ A plan has three parts, filled in this order, under `path/v1`'s session size: at
 
 _Table 5.12. The parts of a plan. Two sources of work, one that acquires knowledge and one that keeps it, are reconciled in one ordered plan; the counts are `path/v1`'s and a later policy may change them._
 
-Both the classes and the closures are computed once per course load. Eligibility is then one pass over the concepts and one rollup call per plan. v0.1.0 claimed that for the whole frontier, ranking included, which needed transitive descendants. In short: a pure function over stated inputs, five classes, three ranking rules, three parts, and a session size that is a policy, not part of the format.
+The closures are computed once per course load; the classes depend on the learner's record, so they are computed per plan. Eligibility is then one pass over the concepts and one rollup call per plan. v0.1.0 claimed that for the whole frontier, ranking included, which needed transitive descendants. In short: a pure function over stated inputs, five classes, a weighted score over five features, three parts, and a session size that is a policy, not part of the format.
 
 ### 5.6 The path session
 
@@ -403,7 +403,7 @@ _Table 5.14. `school.path_plans`. The plan is a derivation at the time it was ma
       "top": "locality", "metNeeds": ["holding-first-try"], "lastMet": "holding-first-try" }
   ],
   "remediation": [],
-  "review": [{ "blockId": "answer-q-who-decides", "rule": "due-review/faded" }]
+  "review": [{ "blockId": "answers-q-who-decides", "rule": "due-review/faded" }]
 }
 ```
 
