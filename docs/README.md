@@ -24,7 +24,7 @@ Start here. Each page has one job; this page routes to all of them.
 | [School's voice](topics/voice/README.md) | Reference: how School speaks to the learner, in the app and in course prompts: encouraging or neutral, inviting rather than commanding. |
 | [Working notes](working-notes.md) | How-to notes for anyone changing the framework. |
 | [RFC 1: School](rfc/0001-school.md) | The original design and the learning record contract. Draft. |
-| [RFC 2: Lessons written for each learner](rfc/0002-lessons-written-for-each-learner.md) | Proposal: courses as curricula, lessons and quizzes prepared per learner, exams, completion. Draft. |
+| [RFC 2: Lessons written for each learner](rfc/0002-lessons-written-for-each-learner.md) | Proposal: courses as curricula, lessons and quizzes prepared per learner, exams, completion. Draft; its step 3 (lessons prepared per learner) is replaced by RFC 14, decided 2026-11-28. |
 | [RFC 3: Postgres functions and generated types](rfc/0003-postgres-functions-and-generated-types.md) | Decided, in progress: the server as a hexagon, the record in Postgres functions, PGlite in tests, types from Wesley. Draft. |
 | [RFC 4: Publishing courses](rfc/0004-publishing-courses.md) | Decided 2026-11-26 as the Library: a public index of course repositories and a static catalog built from it; School stays private. |
 | [RFC 5: Mastery that fades](rfc/0005-mastery-that-fades.md) | Decided 2026-11-26: a per-quiz mastery measure with a growing half-life, derived by a database function, and one added due-review rule for quizzes that have faded. |
@@ -32,7 +32,11 @@ Start here. Each page has one job; this page routes to all of them.
 | [RFC 7: Installing courses](rfc/0007-installing-courses.md) | Decided 2026-11-26: a course store of write-once installs, added from Settings by git URL at a pinned commit or by git bundle, checked as hostile input and recorded in the database. |
 | [RFC 8: Explain mode](rfc/0008-explain-mode.md) | Decided 2026-11-26: Explain more on a section or block, pitched from the learner's recorded mastery (RFC 5) through the ask path (RFC 6), and recorded as help. |
 | [RFC 9: Authoring a course in the browser](rfc/0009-authoring-in-the-browser.md) | Decided 2026-11-26: a confined agent drafts a course change from a request; the author previews the diff and accepts it as a new write-once install. |
+| [RFC 10: Bridge controls in Settings](rfc/0010-bridge-controls-in-settings.md) | Decided 2026-11-27: LaunchAgents and a token-guarded control agent start the bridge from Settings, which also shows its output, School's AI-TTS voice, every agent list and four default agents, with a playback chip and drawer on phones. |
+| [RFC 11: Asking the teacher, who can change the lesson](rfc/0011-asking-the-teacher.md) | Proposed 2026-11-27: a chat with a teacher from any lesson that reads the course and the learner's record through key-scoped tools, keeps notes the learner can see, and proposes lesson changes the learner may take as their own version, with every answer the teacher saw counted as help. |
+| [RFC 12: Adapting to the learner](rfc/0012-adapting-to-the-learner.md) | Proposed 2026-11-27: six teaching styles the learner chooses within the course's bounds, a four-level ladder per idea moved by mastery, each answer recorded with its level so mastery says where an idea is holding, and suggestions stored and shown in words. |
+| [RFC 13: Homeroom](rfc/0013-homeroom.md) | Proposed 2026-11-27: a chat on the home page with the same teacher as RFC 11, on a learner-wide key checked in Postgres by `school.teacher_*` functions under a `school_teacher` role, with ten jobs from answering about the learner's learning to starting a course from a conversation. |
+| [RFC 14: Learning Path](rfc/0014-learning-path.md) | Partly decided 2026-11-28 (Q1 to Q3), v0.3.0: a course that opts in is a graph of concepts, sections that declare the concepts they `needs`; a concept once met stays met while due review looks after retention; the learner may set a goal concept; a pure scheduler ranks the frontier by a weighted score whose weights School, the operator, the course and the learner can set, and stores each plan with its reasons; School assembles sessions from authored blocks, replacing RFC 2's step 3. |
 | [ADRs](adr/) | The decisions, in order, with what each cost. |
 
-Living pages describe only what exists on the default branch. Proposals live in RFCs until they
-are built.
+Living pages describe only what exists on the default branch. Proposals live in RFCs until they are built.
