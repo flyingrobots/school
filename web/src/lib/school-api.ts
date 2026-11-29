@@ -175,7 +175,11 @@ export class LessonUnavailable extends Error {
  */
 export const AID_CAPTURE_VERSION = 1
 
-/** Opens the lesson in the web view, which opens or resumes the learner's tracked encounter. */
+/**
+ * Opens the lesson in the web view, which opens or resumes the learner's tracked encounter. A JSON
+ * POST: it writes to the record, so the write guard covers it, and no other page's GET can open one
+ * (flyingrobots/school#321). Opening twice resumes the one encounter.
+ */
 export async function openLesson(
   course: string,
   lesson: string,
@@ -184,19 +188,33 @@ export async function openLesson(
   return lessonRequest(
     `/api/courses/${encodeURIComponent(course)}/lessons/${encodeURIComponent(lesson)}?aid=${AID_CAPTURE_VERSION}&${tzParam()}`,
     LessonReply,
-    signal
+    signal,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    }
   )
 }
 
-/** One GET of a lesson, in either view, parsed with `reply`; rejects with LessonUnavailable. */
+/** One request for a lesson, a GET unless `init` says otherwise, parsed with `reply`; rejects with LessonUnavailable. */
 async function lessonRequest<T>(
   path: string,
   reply: z.ZodType<T>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  init: {
+    method?: "POST"
+    headers?: Record<string, string>
+    body?: string
+  } = {}
 ): Promise<T> {
   let res: Response
   try {
-    res = await fetch(path, { headers: { accept: "application/json" }, signal })
+    res = await fetch(path, {
+      ...init,
+      headers: { ...init.headers, accept: "application/json" },
+      signal,
+    })
   } catch (e) {
     if (signal?.aborted) throw e
     throw new LessonUnavailable("failed", "School could not be reached.")
@@ -467,6 +485,14 @@ const CourseLessons = z.array(
     subtitle: z.string().nullish(),
     quizzes: z.number().int().nonnegative(),
     answeredCorrectly: z.number().int().nonnegative(),
+    // How the lesson's quizzes are holding now, by the server's clock (RFC 5 §4.5,
+    // flyingrobots/school#220): four counts that sum to quizzes, never a strength.
+    mastery: z.object({
+      notStarted: z.number().int().nonnegative(),
+      settling: z.number().int().nonnegative(),
+      holding: z.number().int().nonnegative(),
+      faded: z.number().int().nonnegative(),
+    }),
   })
 )
 // Lessons that cannot be read are null, with the server's reason beside them; the reference
