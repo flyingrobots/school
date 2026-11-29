@@ -143,13 +143,12 @@ Practical notes for anyone — human or agent — changing the framework.
 - Every `POST /api/*` needs `Content-Type: application/json` and is refused when the browser
   says it is cross-site. A new endpoint under `/api/` inherits that guard; one outside it does
   not, so keep state-changing routes under `/api/`. A GET is not guarded that way, since any page
-  can make one with an `<img>` and no script: keep GETs free of writes. The one that writes, the
-  lesson in the web view (it opens an encounter), answers only School's own `fetch()`
-  (`guardLessonOpen`, `server/server.ts`), but only over `localhost` or HTTPS: browsers send
-  `Sec-Fetch-*` only to trustworthy origins, so over plain HTTP on another name (the phone on a
-  tailnet name) the guard sees no headers and allows the request. Opening a lesson with a POST
-  is the complete fix, tracked as a follow-up issue. A new GET that writes is not safe by a
-  header check alone; make it a POST.
+  can make one with an `<img>` and no script: no GET writes to the record. Opening a lesson is a
+  POST for that reason (flyingrobots/school#321). A header check cannot make a GET that writes
+  safe: browsers send `Sec-Fetch-*` only to trustworthy origins, so over plain HTTP on another name
+  (the phone on a tailnet name) there are no headers to check. `server/lesson-open.test.ts`
+  checks every GET route of the architecture doc's API table against the record, and fails when
+  that table gains a GET route the test does not list.
 - Every request is checked against the Host allowlist (`server/hosts.ts`) before routing, so a
   new route of any method inherits it. School behind a new name (another tailnet name, a LAN
   name) needs that name in `SCHOOL_ALLOWED_HOSTS`, or every request through it gets a 403.
@@ -200,12 +199,14 @@ Practical notes for anyone — human or agent — changing the framework.
   refused until the files are refreshed. Both are generated and record the release they came from (`LICENSE_IDS_RELEASE`, `EXCEPTION_IDS_RELEASE`:
   package, version, the day npm published it and the package's licence). To refresh, run `bun server/scripts/refresh-spdx.ts`
   (it needs npm and the network, fetches into a scratch directory under `$TMPDIR`, and writes only those
-  two files, both or neither; `--license-ids <version>` and `--exceptions <version>` pin a release, and the versions the
-  files record regenerate them byte for byte), then update the versions named here and in
-  `docs/topics/course-format/README.md`. The script reads each package's licence from its
-  `package.json` and stops, changing nothing, when it differs from the recorded one: `NOTICE`
-  attributes the exceptions list under CC-BY-3.0, so a person updates `NOTICE` and the recorded
-  licence before running it again. Refresh at least once every 12 months, or when a course
+  two files and `NOTICE`, all or none: each original is renamed aside before the new files are renamed
+  in, so a full disk cannot leave one half-updated; `--license-ids <version>` and `--exceptions <version>`
+  pin a release, and the versions the files record regenerate them byte for byte). The script updates the
+  versions `NOTICE` names for both packages itself, so `LISTS-12` keeps passing on a same-licence
+  refresh; then update the versions named here and in `docs/topics/course-format/README.md`. The script
+  reads each package's licence from its `package.json` and stops, changing nothing, when it differs
+  from the recorded one: `NOTICE` attributes the exceptions list under CC-BY-3.0, so a person updates
+  the licence wording in `NOTICE` and the recorded licence before running it again. Refresh at least once every 12 months, or when a course
   needs a license the lists lack: a release published more than 12 months ago is due (`isStale` in the
   script). `server/spdx-lists.test.ts` pins that rule and checks the files, their records and these docs
   agree; it does not read the clock or the network, so it cannot go red on a day nothing changed

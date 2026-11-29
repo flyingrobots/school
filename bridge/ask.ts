@@ -9,7 +9,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentEnded, agentStarted, answerText, claudeStreamLine, spawnFailure, sweepGroup, usageOf, type Agent, type AskConfig, type StreamLine, type Usage } from "./run.ts";
+import { agentEnded, agentStarted, answerText, claudeStreamLine, PIPE_GRACE_MS, spawnFailure, sweepGroup, usageOf, type Agent, type AskConfig, type StreamLine, type Usage } from "./run.ts";
 import { expand, usesPlaceholder } from "./template.ts";
 
 export type { Usage } from "./run.ts";
@@ -23,7 +23,6 @@ export type AskJob = { prompt: string; deadlineMs?: number; signal?: AbortSignal
 // A streamed answer repeats its text in the stream's framing, the final message and the result
 // line, so the cap is larger than a grading's 1 MiB.
 const MAX_OUTPUT = 8 * 1024 * 1024;
-const PIPE_GRACE_MS = 500;
 const GONE = "the caller went away";
 
 /** Try each enabled ask agent in order, passing its answer on through `onDelta` as it is written. */
@@ -48,8 +47,12 @@ export async function runAsk(cfg: AskConfig, job: AskJob, onDelta: (text: string
   return { status: "failed", agent: null, error: attempts.length === 0 ? "no ask agent is enabled" : "every ask agent failed", attempts };
 }
 
-/** Read `stream` line by line, calling `onLine` for each as it arrives; the whole text if `keep`. */
-async function readLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void, keep: boolean, onOverflow: () => void, readers: ReadableStreamDefaultReader<Uint8Array>[]): Promise<string> {
+/**
+ * Read `stream` line by line, calling `onLine` for each as it arrives; the whole text if `keep`.
+ * Past `cap` bytes it calls `onOverflow` and stops. Each reader is pushed onto `readers`, so a
+ * caller can cancel them once a kill has had its grace (POST /author reads its agent's this way).
+ */
+export async function readLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void, keep: boolean, onOverflow: () => void, readers: ReadableStreamDefaultReader<Uint8Array>[], cap = MAX_OUTPUT): Promise<string> {
   const decoder = new TextDecoder();
   let held = "";
   let all = "";
@@ -60,7 +63,7 @@ async function readLines(stream: ReadableStream<Uint8Array>, onLine: (line: stri
     const { done, value: chunk } = await reader.read();
     if (done) break;
     size += chunk.length;
-    if (size > MAX_OUTPUT) { onOverflow(); break; }
+    if (size > cap) { onOverflow(); break; }
     const text = decoder.decode(chunk, { stream: true });
     if (keep) all += text;
     held += text;
