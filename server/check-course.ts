@@ -19,6 +19,7 @@ import { z } from "zod";
 import { BlockError, loadLibrary, quizIds, type Block } from "./blocks.ts";
 import { CourseFileError, readCourseFile } from "./course-file.ts";
 import { jsonLines, loadSchemas } from "./jsonl.ts";
+import type { LearningPath } from "./learning-path.ts";
 
 const KIND = "school.check";
 const schemas = loadSchemas(join(import.meta.dir, "schemas", "check"));
@@ -98,7 +99,7 @@ export type Manifest = { summary: string | null; author: string | null; license:
 
 /** What `school check` reports for a folder: what its `done` line says plus the manifest, or the first refusal. */
 export type CourseCheck =
-  | { ok: true; folder: string; title: string | null; lessons: Lesson[]; quizzes: number; explains: number; manifest: Manifest }
+  | { ok: true; folder: string; title: string | null; lessons: Lesson[]; quizzes: number; explains: number; manifest: Manifest; path?: LearningPath }
   | { ok: false; folder: string; file: string | null; message: string };
 
 /** Distinct explain blocks a page shows, counting one reused through `ref` once. */

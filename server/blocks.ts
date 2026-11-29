@@ -136,15 +136,22 @@ function parseRaw(v: unknown, where: string, ctx: Ctx): Raw {
   return { kind: "block", block };
 }
 
-export type Library = { pages: Block[]; byId: Map<string, Block> };
+/**
+ * A course's lessons, loaded. `files[i]` is the file `pages[i]` came from, and `writtenIn` maps each
+ * block's id to the id of the page or section it is written in (not where a `ref` places it); a page
+ * has no entry.
+ */
+export type Library = { pages: Block[]; byId: Map<string, Block>; files: string[]; writtenIn: Map<string, string> };
 
 /** Load every `*.json` lesson in `dir` and resolve references. Throws BlockError on any problem. */
 export function loadLibrary(dir: string): Library {
   const pending = new Map<Block, Raw[]>(); // containers resolved after every file is parsed
   const byId = new Map<string, Block>();
   const pages: Block[] = [];
+  const files: string[] = [];
+  const writtenIn = new Map<string, string>();
   // A course with no lessons directory is a course with no lessons yet, not a broken one.
-  if (!existsSync(dir)) return { pages, byId };
+  if (!existsSync(dir)) return { pages, byId, files, writtenIn };
   for (const file of readdirSync(dir).filter((f) => f.endsWith(".json")).sort()) {
     let json: unknown;
     try {
@@ -166,7 +173,7 @@ export function loadLibrary(dir: string): Library {
     });
   }
   rejectCycles(pages);
-  return { pages, byId };
+  return { pages, byId, files, writtenIn };
 }
 
 const childrenOf = (b: Block): Block[] => (b.type === "page" || b.type === "section" ? b.children : []);
@@ -201,9 +208,9 @@ export type Load = { library: Library | null; error: BlockError | null };
  * (RFC 1: the server "keeps serving the previous valid set if validation fails"). The error
  * is returned on every failing load, so a fallback never hides a broken set silently.
  */
-export function lastValidLoader(): (dir: string) => Load {
+export function lastValidLoader(): (dir: string, validate?: (library: Library) => void) => Load {
   const last = new Map<string, Library>();
-  return (dir) => {
+  return (dir, _validate) => {
     try {
       const library = loadLibrary(dir);
       last.set(dir, library);
