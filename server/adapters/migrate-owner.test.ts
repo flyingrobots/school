@@ -138,8 +138,8 @@ describe.skipIf(URL_ === undefined)("Bun.SQL: the migrate job forces school_owne
 
   // Roles are cluster-wide and the job's lock covers one database, so jobs on two databases can both
   // find the owner wrong and alter its one catalog row at once: the loser meets "tuple concurrently
-  // updated", retries, and then finds the owner correct. The test checks the outcome only: it does not
-// observe whether the four jobs' updates collide.
+  // updated", retries, and then finds the owner correct. The test checks the outcome only: it does
+  // not observe whether the four jobs' updates collide.
   test("jobs on several databases at once, with an owner made SUPERUSER LOGIN, all succeed and leave it with neither", async () => {
     const owner = ownerName();
     const admin = track(new Bun.SQL(URL_!, { max: 1 }));
