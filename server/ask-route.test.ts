@@ -509,6 +509,9 @@ describe("POST /api/ask in process, at the bridge's edges", () => {
     const { error } = await r.json() as { error: string };
     expect(error).not.toContain("its answer is with");
     expect(error).toMatch(/no answer/i);
+    // The first answer may still be on its way (a resend while it streams), so the learner is not
+    // invited to ask again, which would ask the bridge twice and record aid twice.
+    expect(error).not.toMatch(/as a new question/i);
     expect(error).not.toMatch(/wrong|attempt|fail|you must|you should/i);
   });
 

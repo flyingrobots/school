@@ -147,6 +147,21 @@ describe("the passage check", () => {
   });
 });
 
+// Oracle: the blind pass of flyingrobots/school#363's review. An HTML comment is not the lesson as
+// written: a comment holding ">" must not leave its text in the prompt or in what a passage may quote.
+describe("an HTML comment in prose", () => {
+  const commented: Block = { type: "page", id: "c", title: "Comments", subtitle: "", children: [
+    { type: "prose", id: "p1", html: "<p>Planets keep going.<!-- the answer is a -> HIDDEN-INERTIA --> Nothing stops them.</p>" },
+  ] };
+  test("is not in the prompt's lesson text", () => {
+    expect(lessonSources(commented).map((x) => x.text).join(" ")).not.toContain("HIDDEN-INERTIA");
+  });
+  test("cannot be quoted as a passage", () => {
+    expect(passageInLesson(commented, "p1", "HIDDEN-INERTIA")).toBe(false);
+    expect(passageInLesson(commented, "p1", "Planets keep going. Nothing stops them.")).toBe(true);
+  });
+});
+
 describe("the prompt", () => {
   const input = {
     page: lesson,
