@@ -231,13 +231,14 @@ describe("refreshing, with the fetch and the file system injected", () => {
   test("LISTS-17: a same-licence version bump leaves NOTICE naming the new versions, and LISTS-12 holds for the result", () => {
     const { paths, fetch } = setup();
     const noticeBefore = read(paths.notice);
-    expect(noticeBefore).toContain("spdx-license-ids 3.0.24");
+    const was = { licenses: readRelease(read(paths.licenses)).version, exceptions: readRelease(read(paths.exceptions)).version };
+    expect(noticeBefore).toContain(`spdx-license-ids ${was.licenses}`);
     refresh({ "--license-ids": null, "--exceptions": null }, { fetch, fs: realFs, paths, scratch: root });
     const notice = read(paths.notice);
     expect(notice).toContain("spdx-license-ids 9.9.9");
     expect(notice).toContain("spdx-exceptions 8.8.8");
-    expect(notice).not.toContain("3.0.24");
-    expect(notice).not.toContain("2.5.0");
+    expect(notice).not.toContain(was.licenses);
+    expect(notice).not.toContain(was.exceptions);
     expectNoticeNamesRecord(read(paths.licenses), paths.notice);
     expectNoticeNamesRecord(read(paths.exceptions), paths.notice);
   });
@@ -275,5 +276,24 @@ describe("refreshing, with the fetch and the file system injected", () => {
     };
     expect(() => refresh({ "--license-ids": null, "--exceptions": null }, { fetch, fs, paths, scratch: root })).toThrow("ENOSPC");
     expect(snapshot()).toEqual(before);
+  });
+
+  // When the rollback renames fail too (every rename from the Kth on), nothing may be deleted: each
+  // original's text must still exist in a file in the directory, so a person can put it back.
+  test.each([2, 3, 4, 5, 6])("LISTS-20: with rename %p and every rename after it failing ENOSPC, no original is lost", (failing) => {
+    const { dir, paths, fetch, snapshot } = setup();
+    const originals = Object.values(snapshot());
+    const enospc = () => Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+    let renames = 0;
+    const fs = {
+      ...realFs,
+      renameSync: ((from: string, to: string) => {
+        if (++renames >= failing) throw enospc();
+        return realFs.renameSync(from, to);
+      }) as typeof realFs.renameSync,
+    };
+    expect(() => refresh({ "--license-ids": null, "--exceptions": null }, { fetch, fs, paths, scratch: root })).toThrow("ENOSPC");
+    const kept = readdirSync(join(dir, "files")).map((f) => read(join(dir, "files", f)));
+    for (const text of originals) expect(kept).toContain(text);
   });
 });
