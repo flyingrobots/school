@@ -14,7 +14,9 @@ export type OutputKind = (typeof OUTPUTS)[number];
 export type Agent = { name: string; argv: string[]; output: OutputKind; timeoutMs: number; enabled: boolean };
 /** The agents that answer a learner's question (RFC 6 §5.4): a list of their own, with their own timeout. */
 export type AskConfig = { timeoutMs: number; agents: Agent[] };
-export type BridgeConfig = { timeoutMs: number; agents: Agent[]; ask: AskConfig | null };
+/** The agents that draft a course (RFC 9 §5.1): a list of their own, with their own timeout. */
+export type AuthorConfig = { timeoutMs: number; agents: Agent[] };
+export type BridgeConfig = { timeoutMs: number; agents: Agent[]; ask: AskConfig | null; author: AuthorConfig | null };
 
 const MAX_OUTPUT = 1024 * 1024;
 const TAIL = 4000;
@@ -27,17 +29,20 @@ export function loadConfig(raw: unknown): BridgeConfig {
   const o = raw as Record<string, unknown>;
   const timeoutMs = seconds(o.timeout_seconds, 180, "");
   const agents = agentList(o.agents, timeoutMs, "agents", "agent");
-  let ask: AskConfig | null = null;
-  if (o.ask !== undefined) {
-    if (typeof o.ask !== "object" || o.ask === null || Array.isArray(o.ask)) fail('"ask" must be an object, like { "timeout_seconds": 90, "agents": [...] }');
-    const a = o.ask as Record<string, unknown>;
-    const askTimeout = seconds(a.timeout_seconds, 90, "ask: ");
-    ask = { timeoutMs: askTimeout, agents: agentList(a.agents, askTimeout, "ask", "ask agent") };
-  }
-  return { timeoutMs, agents, ask };
+  return { timeoutMs, agents, ask: list(o, "ask", 90), author: list(o, "author", 900) };
 }
 
 const fail = (m: string): never => { throw new BridgeConfigError(m); };
+
+/** The `ask` or `author` list, if the file has one: its own timeout (default `fallback` seconds) and agents. */
+function list(o: Record<string, unknown>, key: "ask" | "author", fallback: number): AskConfig | null {
+  const v = o[key];
+  if (v === undefined) return null;
+  if (typeof v !== "object" || v === null || Array.isArray(v)) fail(`"${key}" must be an object, like { "timeout_seconds": ${fallback}, "agents": [...] }`);
+  const l = v as Record<string, unknown>;
+  const timeoutMs = seconds(l.timeout_seconds, fallback, `${key}: `);
+  return { timeoutMs, agents: agentList(l.agents, timeoutMs, key, `${key} agent`) };
+}
 
 /** A timeout in seconds, from 1 to 900, as milliseconds; `fallback` when it is not given. */
 function seconds(v: unknown, fallback: number, where: string): number {
@@ -46,9 +51,9 @@ function seconds(v: unknown, fallback: number, where: string): number {
   return (n as number) * 1000;
 }
 
-/** One list of agents, the grading list or the ask list, each name used once. */
-function agentList(list: unknown, timeoutMs: number, where: "agents" | "ask", what: string): Agent[] {
-  const under = where === "agents" ? '"agents"' : '"ask"';
+/** One list of agents, the grading, ask or author list, each name used once. */
+function agentList(list: unknown, timeoutMs: number, where: "agents" | "ask" | "author", what: string): Agent[] {
+  const under = `"${where}"`;
   if (!Array.isArray(list) || list.length === 0) fail(`list at least one agent under ${under}`);
   const seen = new Set<string>();
   return (list as unknown[]).map((a, i): Agent => {
@@ -177,7 +182,7 @@ export function claudeStreamLine(line: string): StreamLine {
 }
 
 /**
- * The process group of every agent running now, gradings and questions alike. Each agent leads a
+ * The process group of every agent running now, gradings, questions and drafts alike. Each agent leads a
  * group of its own (spawned detached), so a signal that stops the bridge never reaches it: the
  * bridge kills these groups itself before it exits (flyingrobots/school#286).
  */
@@ -199,6 +204,13 @@ export function spawnFailure(program: string, e: unknown): string {
   const code = (e as { code?: unknown } | null)?.code;
   return `could not start ${program} (${typeof code === "string" && /^E[A-Z0-9]+$/.test(code) ? code : "unknown error"})`;
 }
+
+/**
+ * How long after a kill the agent's pipes are read before the readers are cancelled. A child that
+ * left the agent's process group (setsid) holds the pipes open however often the group is killed;
+ * this is as long as the sweep runs, so a child still in the group has been killed by then.
+ */
+export const PIPE_GRACE_MS = 500;
 
 /** How many sweeps have started: a seam for tests that a kill after the pipes closed starts none. */
 export const sweeps = { started: 0 };
@@ -222,10 +234,15 @@ export function sweepGroup(group: number, signal: (group: number) => void = (g) 
   return stop;
 }
 
-async function readCapped(stream: ReadableStream<Uint8Array>, onOverflow: () => void): Promise<string> {
+/** Read `stream` whole, up to MAX_OUTPUT; its reader is added to `readers`, so a cut-off can cancel it. */
+async function readCapped(stream: ReadableStream<Uint8Array>, onOverflow: () => void, readers: ReadableStreamDefaultReader<Uint8Array>[]): Promise<string> {
   const chunks: Uint8Array[] = [];
   let size = 0;
-  for await (const c of stream) {
+  const reader = stream.getReader();
+  readers.push(reader);
+  for (;;) {
+    const { done, value: c } = await reader.read();
+    if (done) break;
     size += c.length;
     if (size > MAX_OUTPUT) { onOverflow(); break; }
     chunks.push(c);
@@ -265,14 +282,20 @@ async function runAgent(agent: Agent, job: Job, timeoutMs: number): Promise<Atte
       why ??= reason;
       if (done) { proc.kill("SIGKILL"); return; } // the agent itself, still unreaped; not its group
       sweep.stop ??= sweepGroup(proc.pid);
+      grace ??= setTimeout(() => { for (const r of readers) r.cancel().catch(() => {}); }, PIPE_GRACE_MS);
     };
+    // A child that left the group holds the pipes open however often the group is killed. Once
+    // the kill has had this long to close them, stop reading, so the next agent can run (#349).
+    const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
+    let grace: ReturnType<typeof setTimeout> | null = null;
     const timer = setTimeout(() => kill(`timed out after ${Math.round(timeoutMs / 1000)} s`), timeoutMs);
     const [stdout, stderr] = await Promise.all([
-      readCapped(proc.stdout, () => kill("produced more than 1 MiB of output")),
-      readCapped(proc.stderr, () => kill("produced more than 1 MiB of error output")),
+      readCapped(proc.stdout, () => kill("produced more than 1 MiB of output"), readers),
+      readCapped(proc.stderr, () => kill("produced more than 1 MiB of error output"), readers),
     ]);
     done = true;
     sweep.stop?.();
+    if (grace !== null) clearTimeout(grace);
     const exitCode = await proc.exited;
     clearTimeout(timer);
     try { process.kill(-proc.pid, "SIGKILL"); } catch {} // anything it left running in the background

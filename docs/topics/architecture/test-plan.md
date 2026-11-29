@@ -64,6 +64,42 @@ run on `Bun.SQL` only.
 
 _Table 1. The conversation cases, on PGlite and Bun.SQL; the races on Bun.SQL only._
 
+## Asking about a passage, on the server
+
+`POST /api/ask` and `GET /api/courses/:c/lessons/:id/conversations` ([asking about a passage](README.md#asking-about-a-passage); RFC 6 §5.3 to §5.5, flyingrobots/school#227). The oracles are the issue's acceptance items and RFC 6 Tables 5.4, 5.5 and 5.7. The `server/ask.test.ts` cases call the pure parts in the test's process. The `server/ask-route.test.ts` cases run School as a real process on PGlite, with a fake bridge in the test's process that streams NDJSON and contacts no model; the "in process" cases call the route directly with a stand-in record, where the test controls when the browser goes away.
+
+| ID | Case | Oracle | Status | Test |
+| --- | --- | --- | --- | --- |
+| ASKS-1 | Golden | `stored`, then the first delta while the fake agent is held at a gate, then the rest, `sources` with the checked quote, and `done`; the `<sources>` block never reaches the page, even split across deltas; the reply is stored with its text, quotes, agent and token counts; the bridge gets School's token | implemented | `server/ask-route.test.ts`: `golden: the answer streams as NDJSON deltas while the agent writes, then its checked sources, and the reply is stored` |
+| ASKS-2 | Stored before the bridge | When the fake bridge is asked, it reads the lesson's conversations through School: the question is there with its `ai-help` exposure (`exposureSeq` below its `seq`) and no reply | implemented | `the question and its ai-help exposure are in the record before the bridge is asked` |
+| ASKS-3 | Passage not in the lesson | 400, nothing stored, the bridge not asked: words not in the lesson, a quiz choice, markup, an unknown block | implemented | `a passage not in the lesson is refused (400) and nothing is stored or asked` |
+| ASKS-4 | The passage rule | A passage beginning in its block, running on into later blocks and a section title, is accepted; one beginning in another block, or holding markup, a choice, a `why`, a model answer, an explain source or a nest label, is refused; whitespace, case, curly quotes and NFC do not matter | implemented | `server/ask.test.ts`: the eight `the passage check` cases |
+| ASKS-5 | Random passages | 400 stretches of the lesson from a random block are accepted (more than 50 within one block and more than 50 running past it); each with `<b>`, `§` or `</p>` put in is refused. Seed 227, `SCHOOL_TEST_SEED` to replay | implemented | `server/ask.test.ts`: `random passages: every stretch of the lesson from a block is accepted; ...` |
+| ASKS-6 | No answer in the prompt | Every choice, `why`, model answer, explain source and nest label of the fixture, harvested from the lesson (8 witnesses), is absent from the prompt; over HTTP, for a passage in a quiz, too | implemented | `server/ask.test.ts`: `the prompt holds no quiz choice, why, model answer, explain source or nest diagram`; `the lesson's sources are ...`; `server/ask-route.test.ts`: `no quiz choice, why or model answer is in the prompt, even for a passage in a quiz` |
+| ASKS-7 | What the prompt holds | The lesson as read aloud, the reference documents, the earlier turns, and the passage and question in tags marked as the learner's; learner text cannot close or open a tag; reference documents whole up to 100,000 characters, then titles only | implemented | `server/ask.test.ts`: the other `the prompt` cases |
+| ASKS-8 | Unchecked quote | Dropped from `sources`; stored with `checked: false`, as is a quote naming an unknown source; the check ignores whitespace, case and curly quotes, as grading's does | implemented | `server/ask-route.test.ts`: `an unchecked quote is dropped from the sources shown, and stored as unchecked`; `server/ask.test.ts`: `the quote check` and `the sources block` cases |
+| ASKS-9 | Browser gone | A browser that disconnects after the first delta: the whole answer is still read and stored, over HTTP and in process | implemented | `a browser that disconnects mid-answer still leaves the whole reply stored`; `in process: a browser that goes away mid-answer leaves the bridge's answer read to its end and stored` |
+| ASKS-10 | Fails after its first words | A `failed` line last; stored failed with the text that was shown | implemented | `an answer that fails after its first words ends with a failed line, and is stored failed with what was shown` |
+| ASKS-11 | Follow-up | A second question in the conversation sends its passage and the first turn from the record | implemented | `a follow-up question sends the conversation's passage and its earlier turns from the record` |
+| ASKS-12 | Resent or conflicting | 409, the bridge not asked again | implemented | `a resent question is not asked again; another question under its id is a conflict (409)` |
+| ASKS-13 | No bridge | 503 naming the bridge and Settings; nothing stored | implemented | `with no bridge, a 503 with the reason, and nothing stored` |
+| ASKS-14 | Bridge down or refusing | Unreachable 503, a refused token 502, no `/ask` 503, each in words; the question is stored first and its reply as failed; no token in the answer | implemented | `with a bridge that cannot be reached, ...`; `a bridge that refuses School's token is a 502 in words, ...`; `a bridge older than asking (no POST /ask) is a 503 in words, ...` |
+| ASKS-15 | Safe mode | A course in `SCHOOL_UNTRUSTED_COURSES` is refused 403; nothing stored, the bridge not asked | implemented | `a course in safe mode is not asked about (403), and nothing is stored` |
+| ASKS-16 | Refusals | A malformed body 400, an unknown course or lesson 404, an untracked encounter 400, not JSON 415; the bridge not asked. A question the record files under another lesson is 400 with its reply stored as failed | implemented | `a malformed request, an unknown course or lesson, and an untracked encounter are refused`; `a question the record files under another lesson is not answered, and its reply is stored as failed` |
+| ASKS-17 | Reading conversations | An unknown course is 404; a lesson with none is `[]`, `no-store` | implemented | `GET /api/courses/:c/lessons/:id/conversations`: `an unknown course is a 404; a lesson with no conversations is an empty list` |
+| ASKS-18 | A long conversation | Five earlier turns of 60,000 characters each: the prompt is within the bridge's 200,000, holds the newest turns whole and not the oldest, says earlier turns were left out, and the answer streams and is stored; a conversation that fits is sent whole with no such note | implemented | `server/ask-route.test.ts`: `a long conversation keeps the newest whole turns that fit, ...`, `a conversation that fits is sent whole, ...`; `server/ask.test.ts`: `a prompt over the cap drops the oldest earlier turns whole, ...` |
+| ASKS-19 | A lesson too long to send | The lesson, passage and question alone over the cap: 400 in inviting words, nothing stored, the bridge not asked | implemented | `server/ask-route.test.ts`: `a lesson too long to send with the question is refused (400) in words, ...`; `server/ask.test.ts`: `when the lesson, passage and question alone pass the cap, there is no prompt` |
+| ASKS-20 | The cap is the bridge's | The server's `BRIDGE_MAX_PROMPT` equals `MAX_PROMPT` in `bridge/bridge.ts` | implemented | `server/ask.test.ts`: `the server's copy of the cap is the bridge's MAX_PROMPT` |
+| ASKS-21 | An earlier answer is inert | A stored answer holding `</answered>`, `</turn>` and `<turn>` opens and closes no tag in the prompt; removing the escape fails the case | implemented | `server/ask.test.ts`: `an earlier answer cannot close its own tag or open another turn` |
+| ASKS-22 | A later question's passage is checked again | A later question in a conversation the record files under this lesson, whose passage is not in this lesson as written, is refused (400): nothing stored, the bridge not asked | implemented | `server/ask-route.test.ts`: `a later question whose conversation's passage is not in this lesson is refused (400), with nothing stored and the bridge not asked` |
+| ASKS-23 | U+0000 | A question or a passage holding U+0000 is refused (400) and nothing is stored | implemented | `server/ask-route.test.ts`: `%s holding U+0000 is refused (400), with nothing stored` |
+| ASKS-24 | A resend with no reply | A resent question whose stored question has no reply is a 409 that says no answer is stored yet, never that its answer is there, and does not invite asking it again | implemented | `server/ask-route.test.ts`: `a resent question that has no stored reply is a 409 that says it was not answered` |
+| ASKS-25 | An HTML comment in prose | A comment holding `>` is not in the prompt's lesson text, and a passage quoting it is refused | implemented | `server/ask.test.ts`: `an HTML comment in prose > is not in the prompt's lesson text`; `cannot be quoted as a passage` |
+
+_Table 2. The server's ask cases. Each guarded behaviour was broken once and its case seen to fail (the pull request for flyingrobots/school#227 lists the breaks)._
+
+Every acceptance item of flyingrobots/school#227 is one of these cases: ASKS-1 the stream, ASKS-2 the record before the bridge, ASKS-3 the passage refused, ASKS-6 the prompt, ASKS-8 the unchecked quote, ASKS-9 the browser gone, ASKS-13 no bridge.
+
 ## Killing an agent (flyingrobots/school#285)
 
 A kill sends SIGKILL to the agent's process group, then again every 50 ms until the pipes close,
@@ -73,6 +109,13 @@ left a child running in 15 of 20 tries. Each child sleeps 600 s, so only a kill 
 A child counts as left if `ps` shows it in the agent's group, running and not a zombie, 2 s after
 the chain returns.
 
+After a kill the agent's pipes are read for 500 ms, then the readers are cancelled
+(flyingrobots/school#349). The escaping agents in `bridge/run.test.ts` start a perl child that
+calls `setsid` (perl is on macOS and on CI's Ubuntu; `setsid(1)` is not on macOS) and writes a
+ready file only after it, so a run with the file had a child outside the group when the kill
+landed. Each child carries a marker on its command line; the test ends it and checks `ps` shows
+none left.
+
 | ID | Case | Oracle | Status | Test |
 | --- | --- | --- | --- | --- |
 | KILL-1 | Golden | A grading agent that forks as its timeout kill lands: the chain returns, the next agent answers, and no process is left in the agent's group; three conclusive runs | implemented | `bridge/run.test.ts`: `a grading agent that forks as its kill lands leaves no child running, and the next agent runs` |
@@ -81,8 +124,13 @@ the chain returns.
 | KILL-4 | Under load | Five forking agents killed at once, three rounds: every chain returns and no child is left | implemented | `bridge/run.test.ts`: `five forking agents killed at once, three rounds over: every chain returns and no child is left` |
 | KILL-5 | Kill after the pipes closed | A timeout, or a hang-up, landing after the agent's pipes closed and before it exits starts no sweep (the sweep counter is unchanged), for `POST /run` and `POST /ask` | implemented | `bridge/run.test.ts`: `a kill after the agent's pipes closed starts no sweep`; `bridge/ask.test.ts`: `a hang-up after the ask agent's pipes closed starts no sweep` |
 | KILL-6 | Not a group | `sweepGroup` with 0, 1, a negative, fractional or non-finite number sends no signal (the signal function is injected) | implemented | `bridge/run.test.ts`: `sweepGroup signals no group that is not a real one, and a real one once` |
+| KILL-7 | Escaped child holds the pipes | A grading agent whose setsid child holds stdout and stderr and sleeps 30 s: the chain returns within 1.5 s of the timeout, the next agent answers, and the child was still running (it escaped) | implemented | `bridge/run.test.ts`: `a grading agent whose setsid child holds the pipes is cut off about 1 s after its timeout, and the next agent answers` |
+| KILL-8 | Escaped child closes the pipes | The chain returns within 1.5 s of the timeout and the next agent answers | implemented | `bridge/run.test.ts`: `a setsid child that closes the pipes does not hold the chain, ...` |
+| KILL-9 | Escaped child exits in the cut-off | The child exits 200 ms after the kill: the chain returns within 1.5 s and the next agent answers | implemented | `bridge/run.test.ts`: `a setsid child that exits during the cut-off does not hold the chain, ...` |
+| KILL-10 | Still answering | An agent writing its answer over 1.2 s, never killed, is not cut off: its answer stands | implemented | `bridge/run.test.ts`: `an agent still writing its answer when 500 ms have passed is not cut off: its answer stands` |
+| KILL-11 | Escaped, under load | Five such agents at once: every chain returns within 1.5 s of its timeout and the next agent answers | implemented | `bridge/run.test.ts`: `five grading agents whose setsid children hold the pipes, all at once: ...` |
 
-_Table 2. The agent kill's cases. The ask route uses the same sweep (`sweepGroup` in `bridge/run.ts`)._
+_Table 3. The agent kill's cases. The ask and author routes use the same sweep (`sweepGroup` in `bridge/run.ts`) and the same cut-off (`PIPE_GRACE_MS`)._
 
 ## The course store (flyingrobots/school#233)
 
@@ -102,7 +150,7 @@ _Table 2. The agent kill's cases. The ask route uses the same sweep (`sweepGroup
 | STORE-10 | Is, holds or sits inside the framework folder (`SCHOOL_ROOT`), which holds the server source | Refused, naming both paths | implemented | `server/config.test.ts`: `a store that %s is refused, naming both paths` (framework cases) |
 | STORE-11 | A path that exists but is a file | Refused, naming the path | implemented | `server/config.test.ts`: `a store path that exists but is a file, not a folder, is refused, naming it` |
 
-_Table 3. The course store's cases. STORE-9 reads the Dockerfile; no test builds the image._
+_Table 4. The course store's cases. STORE-9 reads the Dockerfile; no test builds the image._
 
 ## Stopping the bridge (flyingrobots/school#286)
 
@@ -137,9 +185,9 @@ zombie, 2 s after the bridge exits.
 | REGISTRY-12 | An untrusted install's file changed after start | Not served; its course JSON still sandboxed | implemented | `server/course-registry.test.ts`: `an untrusted install whose lesson changes after start is no longer served`; `server/installed-courses.test.ts`: `an untrusted install whose reference page changes after start is not served, and its course still answers sandboxed` |
 | REGISTRY-13 | Re-verification after a change | A file put back as recorded is served again; a file rewritten with the same bytes stays served | implemented | `server/course-registry.test.ts`: `a changed file put back as it was installed is served again`, `a file rewritten with the same bytes after start is still served` |
 | REGISTRY-14 | `installed_courses()` fails after start | Configured courses served; installs last seen listed as unavailable, the reason naming the record and no path; a configured course found with no read of the record | implemented | `server/course-registry.test.ts`: `serves the configured courses and lists the installs it last saw as unavailable`, `an install's reason, with the record unreachable, names no path and says it is served again once the record answers`, `finds a configured course by name without reading the record`, `finds an installed course by name through the record` |
-| REGISTRY-15 | The record cut off by a proxy while School runs | A configured course's reference file answers 200; `/api/courses`, the course, a lesson and `/api/resume` answer a JSON 503 with no stack trace | implemented | `server/installed-courses.test.ts`: `a configured course's reference file answers 200, and every other route a JSON answer that is not a 500 (Bun.SQL)` |
+| REGISTRY-15 | The record cut off by a proxy while School runs | A configured course's reference file and a lesson read with a GET answer 200, since neither reads the record (flyingrobots/school#321); `/api/courses`, the course, `/api/resume` and opening the lesson with its POST answer a JSON 503 with no stack trace | implemented | `server/installed-courses.test.ts`: `a configured course's reference file answers 200, and every other route a JSON answer that is not a 500 (Bun.SQL)` |
 
-_Table 4. The course list's cases, on PGlite and, for REGISTRY-9 and REGISTRY-15, on Bun.SQL._
+_Table 5. The course list's cases, on PGlite and, for REGISTRY-9 and REGISTRY-15, on Bun.SQL._
 
 ## The pinned skill (flyingrobots/school#257)
 
@@ -164,7 +212,7 @@ RFC 9 §5.3 and [the pinned skill](README.md#the-pinned-skill). The manifest's o
 | SKILLPIN-15 | Configuration | Defaults to the framework's `.agents/skills/school` and `docs/topics`; relative paths resolve against the working directory; empty `SCHOOL_SKILL` is null | implemented | `server/config.test.ts`: `SCHOOL_SKILL and SCHOOL_SKILL_DOCS default to the framework checkout's skill and its docs/topics`, `SCHOOL_SKILL and SCHOOL_SKILL_DOCS name the skill and its references, relative paths resolving against the working directory`, `an empty SCHOOL_SKILL means no skill, so authoring is off` |
 | SKILLPIN-16 | Compose | The three read-only mounts under `/framework`; `SCHOOL_SKILL: ${SCHOOL_COMPOSE_SKILL-/framework/skills/school}` and `SCHOOL_SKILL_DOCS: /framework/docs`, so a host export never reaches the container | implemented | `server/docker.test.ts`: `compose mounts the checkout's school skill and its references read-only under /framework`, `compose points SCHOOL_SKILL at the mount through SCHOOL_COMPOSE_SKILL, which .env may set empty and a host export never reaches, and SCHOOL_SKILL_DOCS at the references with no variable at all` |
 
-_Table 5. The pinned skill's cases. SKILLPIN-16 reads compose.yaml; no test builds the image or runs compose._
+_Table 6. The pinned skill's cases. SKILLPIN-16 reads compose.yaml; no test builds the image or runs compose._
 
 ## Fetching one commit (flyingrobots/school#236)
 
@@ -202,7 +250,7 @@ _Table 5. The pinned skill's cases. SKILLPIN-16 reads compose.yaml; no test buil
 | FETCH-28 | A SHA-256 repository, by branch and by full hash | Fetched by its 64-digit hash | implemented | `FETCH-28: a SHA-256 repository's commit, named by %s, is fetched by its 64-digit hash` |
 | FETCH-29 | A request carrying `git`, `limits` and `network` fields, as a spread JSON body would | The fields are ignored; fetched with the test seams given as the second argument | implemented | `FETCH-29: the test seams carried on a request, as a JSON body spread into it would carry them, are ignored` |
 
-_Table 6. The fetch's cases. FETCH-2 to FETCH-29 are in `server/fetch-commit.test.ts`. FETCH-22 to FETCH-27 each fail when the protection they name is deleted. None runs the server image's git; CI runs them on the runner's git._
+_Table 7. The fetch's cases. FETCH-2 to FETCH-29 are in `server/fetch-commit.test.ts`. FETCH-22 to FETCH-27 each fail when the protection they name is deleted. None runs the server image's git; CI runs them on the runner's git._
 
 ## The authoring record (flyingrobots/school#258)
 
@@ -224,7 +272,7 @@ _Table 6. The fetch's cases. FETCH-2 to FETCH-29 are in `server/fetch-commit.tes
 | AUTH-REC-12 | READ COMMITTED | `request_authoring`, `record_draft` and `decide_draft` refuse REPEATABLE READ and store nothing | implemented | `server/adapters/bunsql.concurrency.test.ts`: `request_authoring, record_draft and decide_draft refuse to run under it, and store nothing` |
 | AUTH-REC-13 | Order and course | A course lists only its own requests, by `seq`, each with its drafts by `seq` | implemented | `authoring: each course lists only its own requests, in the record's order, each with its drafts in order` |
 
-_Table 7. The authoring record's cases. State kept outside the Postgres record is the failure mode the issue names: every case reads back through the port, never from a cache._
+_Table 8. The authoring record's cases. State kept outside the Postgres record is the failure mode the issue names: every case reads back through the port, never from a cache._
 
 Every refusal the issue names is a case here, and every case reads the record back through the port on both drivers.
 
@@ -262,7 +310,7 @@ Every refusal the issue names is a case here, and every case reads the record ba
 | PREVIEW-ROUTE-8 | A body declared `text/plain` | 415 | implemented | `PREVIEW-ROUTE-8: a body that is not declared JSON is refused` |
 | PREVIEW-PROGRESS-1 | `courseProgress` on every record adapter: a name with nothing, one with encounters, answers, explanations and views beside another name's, a view alone, a removed install's | The counts written, and none of the other name's | implemented | `server/contract/learning-record.ts`: `course progress: %s`, run on PGlite and Bun.SQL |
 
-_Table 8. The install preview's cases. PREVIEW-3, -4, -5, -8, -12, -14, -16, PREVIEW-ROUTE-1 and the `same-site` and `none` cases of PREVIEW-ROUTE-6 each fail when the behaviour they name is removed. No case previews a course from the internet._
+_Table 9. The install preview's cases. PREVIEW-3, -4, -5, -8, -12, -14, -16, PREVIEW-ROUTE-1 and the `same-site` and `none` cases of PREVIEW-ROUTE-6 each fail when the behaviour they name is removed. No case previews a course from the internet._
 
 ## Migrate jobs on one cluster (flyingrobots/school#356)
 
@@ -281,4 +329,34 @@ _Table 8. The install preview's cases. PREVIEW-3, -4, -5, -8, -12, -14, -16, PRE
 | CLUSTER-9 | An unrelated error in the role step | The shipped bootstrap, run as a role without CREATEROLE, fails with 42501 `permission denied to create role`, and no role is made | implemented | `an error in the role step that is not a concurrent create is not swallowed: without CREATEROLE the bootstrap fails with 42501` |
 | CLUSTER-10 | The role committed after the bootstrap's check | A repeatable-read bootstrap whose snapshot predates another job's committed roles meets them at CREATE ROLE (42710) and succeeds, each role once | implemented | `the role bootstrap, whose check saw no role though another job has committed it since, finds it at the CREATE (42710) and succeeds` |
 
-_Table 9. Migrate jobs on one cluster. CLUSTER-1 to -4 failed on the code before the fix: ten sessions, 53300, and 23505 on `pg_authid_rolname_index`. CLUSTER-5 to -10 passed before it and fail when the behaviour they name is removed: no retry, a retry of every error, no password set, or the locks held on the job's own database; and for CLUSTER-9 and -10, a role-step catch of every error (`WHEN OTHERS`) or one without `duplicate_object`._
+_Table 10. Migrate jobs on one cluster. CLUSTER-1 to -4 failed on the code before the fix: ten sessions, 53300, and 23505 on `pg_authid_rolname_index`. CLUSTER-5 to -10 passed before it and fail when the behaviour they name is removed: no retry, a retry of every error, no password set, or the locks held on the job's own database; and for CLUSTER-9 and -10, a role-step catch of every error (`WHEN OTHERS`) or one without `duplicate_object`._
+
+## Drafting a course in the bridge
+
+The bridge's `POST /author` and its `author` list (RFC 9 Table 5.1, flyingrobots/school#259), described in [the bridge](README.md#the-bridge). The oracles are RFC 9 Table 5.1 (the lines), Listing 5.1 (the working folder) and Table 5.2 layers 1 and 4 (what goes in and what comes back), with RFC 7 Table 6.2 for the limits and `server/skill.ts`'s manifest for the guide's digest. Fake agents are shell scripts printing Claude Code's stream-json lines and editing their folder (`bridge/testing/fake-agent.ts`); none contacts a model. The `bridge/author.test.ts` cases run the author list in the test's process; the `bridge/author-route.test.ts` cases run the bridge as a real process.
+
+| ID | Case | Oracle | Status | Test |
+| --- | --- | --- | --- | --- |
+| AUTHOR-1 | Golden | Three steps each reach the caller while the agent waits at a gate only the step's arrival opens; the edited course files come back with the agent's token counts | implemented | `bridge/author.test.ts`: `golden: each step reaches the caller before the agent goes on, and its edits to course files come back` |
+| AUTHOR-2 | Over HTTP | The same as `application/x-ndjson`: `step` lines before the agent exits, then one `files` line and one `end` line; the folder is gone | implemented | `bridge/author-route.test.ts`: `POST /author streams each step to the caller as NDJSON before the agent exits, then the course files and one end line` |
+| AUTHOR-3 | A step's path | Relative to the folder when under it, even when given absolute (logical or resolved); as given outside it; a repeated tool use is one step | implemented | `bridge/author.test.ts`: `a step's path under the working folder is named relative to it, even when the agent gives it absolute`; `a tool use the stream repeats is one step` |
+| AUTHOR-4 | The folder | Holds only `course/` and `guide/`, as sent; the prompt reaches the agent | implemented | `bridge/author.test.ts`: `the working folder holds only course/ and guide/, as sent, and the prompt reaches the agent` |
+| AUTHOR-5 | Outside `course/` | Files written at the folder's root, in `guide/`, in `.claude/`, or in `course/` outside the five returned names do not come back | implemented | `bridge/author.test.ts`: `only regular files under course.json, lessons/, reference/, OBJECTIVES.md and RESOURCES.md come back; nothing outside course/` |
+| AUTHOR-6 | The folder is gone | After a success, a failure, a refusal, a timeout and a hang-up, and after the agent locked part of it (AUTHOR-17) | implemented | `bridge/author.test.ts`: `the working folder is gone afterwards: after a success, a failure, a refusal and a timeout`; `a caller that goes away stops the agent, the reply fails, and the folder is gone`; `bridge/author-route.test.ts`: `a caller that hangs up stops the agent, deletes its folder, and frees the author queue` |
+| AUTHOR-7 | Symlinks and special files | A symlink to a file or a folder, `lessons/` itself a symlink, and a named pipe each refuse the draft, naming the path; `course/` a symlink or a file refuses it as `no-course` with no path; over HTTP an `end` line with the reason and no `files` line | implemented | `bridge/author.test.ts`: `a symlink under course/, ...`; `course/ replaced by a symlink or a file refuses the draft`; `a file that is neither regular nor a folder, ...`; `bridge/author-route.test.ts`: `a refused draft is an end line with the reason and the path, and no files line` |
+| AUTHOR-8 | Limits | An oversized file, a file over the count, too many bytes in all, too long a path and too deep a path each refuse the draft; at each limit it comes back; the default limits are RFC 7's, and a file of 8 MiB and one byte is refused; in layer 1, a file of exactly 8 MiB is taken and one of 8 MiB and one byte refused as too large, not as bad base64 | implemented | `bridge/author.test.ts`: `an oversized file, too many files, ...`; `the limits are RFC 7 Table 6.2's: ...`; `layer 1 takes a file of exactly 8 MiB as base64, ...` |
+| AUTHOR-9 | The guide's digest | The digest of the files written for this request: a guide edited between two requests gives the new digest; the checkout's own skill and references give the digest School reports at start | implemented | `bridge/author.test.ts`: `the guide's digest is the manifest digest of exactly the files written into the folder for this request`; `the guide's digest of the checkout's own skill and references equals the digest School reports for them` |
+| AUTHOR-10 | Fallback | Before any step, a failed agent hands over to the next in a fresh folder; after a step no other agent runs; a missing or disabled agent is skipped; a hang is killed at its timeout and a passed deadline skips the rest | implemented | `bridge/author.test.ts`: `an agent that fails before any step hands over to the next, in a fresh folder`, and the four cases after it |
+| AUTHOR-11 | Its own queue | A grading and a question are answered while a draft is still being written; drafts wait for each other | implemented | `bridge/author-route.test.ts`: `an authoring request in progress delays neither a grading nor a question`; `authoring requests wait for each other in their own queue` |
+| AUTHOR-12 | Logs | `author.start`, `author.attempt`, `author.end` for a draft that comes back and for one refused, no `bridge.error` for requests layer 1 refuses, and no line holds the prompt, a file's name or a file's content; a refused attempt's `error` is the reason alone | implemented | `bridge/author-route.test.ts`: `no log line holds the prompt, a file's name or a file's content, after a draft that comes back, one refused and requests refused`; `bridge/author.test.ts`: `a refused attempt's error is the refusal's reason alone, never a path the agent chose` |
+| AUTHOR-13 | Layer 1 | A path that is absolute, holds `..`, `.`, a NUL or a backslash, is empty or has an empty part, is named twice under full case folding (`s` and `ſ`, `σ` and `ς`, `ß` and `ss`, `K` and the Kelvin sign) or as both file and folder, a guide path with a line break, content that is not padded base64, a guide without SKILL.md, and each limit are refused before anything runs; over HTTP a 400 | implemented | `bridge/author.test.ts`: `layer 1: paths that are absolute, ...`; `layer 1: two names an APFS volume folds together, and a guide path with a line break, ...`; `bridge/author-route.test.ts`: `POST /author refuses a request without the token, ...` |
+| AUTHOR-14 | Configuration | The `author` list is optional, its timeout defaults to 900 s, and it is checked like the grading list; with no list, one failed `end` line naming the file | implemented | `bridge/author.test.ts`: `the author list is optional, its own timeout defaults to 900 s, ...`; `bridge/author-route.test.ts`: `with no author list, POST /author is one failed end line naming the configuration file` |
+| AUTHOR-15 | Heartbeat | A heartbeat at the interval asked for while the agent works (the route asks for 30 s) | implemented | `bridge/author.test.ts`: `a heartbeat is sent at the interval asked for while the agent works` |
+| AUTHOR-16 | Left running | A child the agent leaves in its process group after it exits is killed before the folder is read: it never leaves its mark a second later (fails with the group kill after a normal exit removed) | implemented | `bridge/author.test.ts`: `anything the agent left running when it exited is killed before its folder is read` |
+| AUTHOR-17 | Unreadable | A folder under `course/` at mode 000, `reference/` at 400, a file at 000, `course/` at 000 and the working folder at 000 each refuse the draft as `unreadable`, naming the first entry the walk cannot read (null for `course/` itself), and the folder is gone | implemented | `bridge/author.test.ts`: `an entry the walk cannot read, a folder or a file, refuses the draft as unreadable, and the folder is still deleted` |
+| AUTHOR-18 | The kill's sweep | A timeout starts one sweep of the agent's group, through `sweepGroup` as KILL-1 to KILL-6 test it; a hang-up after the agent's pipes closed starts none (fails on the route's own unbounded sweep) | implemented | `bridge/author.test.ts`: `an author agent's timeout starts one sweep of its group; a hang-up after its pipes closed starts none` |
+| AUTHOR-19 | An agent that cannot start | A program missing at an absolute path (ENOENT) and a file that is not executable (EACCES) are each a failed attempt naming the program and the code, and the next agent's draft comes back; its folder is gone | implemented | `bridge/author.test.ts`: `an author agent that cannot be started fails its attempt with the reason, and the next agent runs` |
+| AUTHOR-20 | Stopped mid-draft | SIGTERM while an agent and its child run: neither is left once the bridge exits, and the working folder is gone (flyingrobots/school#286) | implemented | `bridge/author-route.test.ts`: `SIGTERM mid-draft kills the author agent and what it started, and deletes its working folder` |
+| AUTHOR-21 | Immutable or guarded | On macOS, a file made immutable (`chflags uchg`), a folder made immutable throughout, a file with a deny-delete ACL, and one lock hiding another (an immutable or deny-list folder over a mode-000 one, a mode-000 folder also immutable): the draft still comes back and the folder is gone (skipped elsewhere: Linux's immutable flag needs root) | implemented | `bridge/author.test.ts`: `a file the agent made immutable, or guarded with a deny-delete ACL, does not keep the folder or lose the draft` |
+
+_Table 11. The draft's cases. No case runs a real agent CLI; whether the shipped commands confine the agent is RFC 9 task 4._

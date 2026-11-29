@@ -1,7 +1,8 @@
 // School server: a JSON API over courses, lessons and the learner's record in Postgres, plus the
 // built web app (web/dist). It renders no HTML of its own; the pages are the shadcn app in web/.
 import { join, normalize, sep } from "node:path";
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { askRoute, type AskSource } from "./ask.ts";
 import { lastValidLoader, quizIds, quizzes, type Block } from "./blocks.ts";
 import { PROMPT_VERSION, RUBRIC_VERSION, bridgeConfig, callBridge } from "./grade.ts";
 import { openDatabase, redact, Refused } from "./adapters/database.ts";
@@ -18,7 +19,7 @@ import { allowedHosts, hostAllowed } from "./hosts.ts";
 import { withSecretFiles } from "./secrets.ts";
 import { agentOrder, agentTest } from "./agents.ts";
 import { authoringStatus } from "./skill.ts";
-import { feedbackSpeech, lessonSpeech, SEGMENT, SpeakRequest, toSpeech, UTTERANCE } from "./speak.ts";
+import { feedbackSpeech, htmlText, lessonSpeech, SEGMENT, SpeakRequest, toSpeech, UTTERANCE } from "./speak.ts";
 import { PREVIEW_TTL_MS, previewInstall, sweepStaging, type PreviewAnswer } from "./install-preview.ts";
 
 let config;
@@ -240,24 +241,6 @@ function guardApi(req: Request): Response | null {
   return null;
 }
 
-/**
- * The guard on opening a lesson, the one GET that writes to the record: the web view opens or
- * resumes the learner's encounter (flyingrobots/school#306). Any page in the learner's browser can
- * make a GET without script or a preflight, such as an untrusted course page's
- * `<img src="/api/courses/c/lessons/l">`. So when the browser sends fetch metadata, only School's
- * own `fetch()` is answered: `Sec-Fetch-Site: same-origin` and `Sec-Fetch-Dest: empty`. A sandboxed
- * page's requests are `cross-site` (its origin is opaque), another port's on this host `same-site`,
- * an image `image`, a link or a typed address `document`. A request with no metadata, from curl or
- * a browser too old to send it, is answered as before (Chrome and Edge send it since 2020, Firefox
- * since 2021, Safari since 16.4 in 2023).
- */
-function guardLessonOpen(req: Request): Response | null {
-  const site = req.headers.get("sec-fetch-site");
-  const dest = req.headers.get("sec-fetch-dest");
-  if ((site === null || site === "same-origin") && (dest === null || dest === "empty")) return null;
-  return json({ status: "refused", error: "a lesson is opened only by School's own pages" }, 403);
-}
-
 async function serveMount(pathname: string): Promise<Response> {
   const [, top = "", ...rest] = pathname.split("/");
   const base = MOUNTS[top];
@@ -459,6 +442,41 @@ async function speakJson(body: unknown): Promise<Response> {
   return toSpeech(currentBridge(), noSpeech(), "POST", "/speak", { body: { text } });
 }
 
+// ---- Asking about a passage (RFC 6 §5.3; flyingrobots/school#227) --------------------------------
+
+/** Why School cannot answer a question without a bridge, in words. */
+const noAsking = () => unpaired(bridgeNow()) ? `School cannot answer questions: ${UNPAIRED}`
+  : "Asking about a passage goes through the bridge, and no bridge is connected yet. Would you like to connect one in Settings?";
+
+/** A course's reference documents as sources an answer may quote: each one's text, titled by its `<title>` or its file name. */
+function referenceSources(c: Course): AskSource[] {
+  const dir = referenceDir(c);
+  if (dir === null) return [];
+  return referenceDocs(c).map((f) => {
+    const html = readFileSync(join(dir, f), "utf8");
+    const title = htmlText(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html)?.[1] ?? "");
+    return { id: `reference/${f}`, title: title === "" ? f : title, text: htmlText(html) };
+  });
+}
+
+/** What POST /api/ask needs from this file: the lesson as written, the bridge, and the use cases. */
+const askDeps = {
+  school,
+  async lesson(course: string, lesson: string) {
+    const found = (await registry.current()).find(course);
+    if (found === null || found.kind === "unavailable") return { status: 404 as const, error: "no such course" };
+    const c = found.course;
+    // RFC 6 §7: a stranger's course text in the prompt could steer the agent, so safe mode turns asking off.
+    if (!c.trusted) return { status: 403 as const, error: "This course is in safe mode, so asking about it is off: its text would go to an agent on your computer. Trusting the course turns asking on." };
+    const page = readablePages(c).find((p) => p.id === lesson);
+    if (page === undefined) return { status: 404 as const, error: "no such lesson" };
+    return { page, references: referenceSources(c) };
+  },
+  bridge: currentBridge,
+  noBridge: noAsking,
+  log: (line: string) => console.error(`school: ${line}`),
+};
+
 /**
  * The questions due for review now, across served courses, each with where it lives, why it's back
  * and its course's `trusted` (flyingrobots/school#272).
@@ -560,21 +578,38 @@ function aidParam(params: URLSearchParams): { aid: AidTracking } | null {
   return v?.success ? { aid: v.data } : null;
 }
 
-/**
- * One lesson. In the web view this opens or resumes the learner's encounter and includes what is
- * already answered in it, which is what opening the page used to do, and any items due for review.
- * The slides view records nothing.
- */
-async function lessonJson(c: Course, id: string, viewParam: string | null, aidTracking: AidTracking, tz: string): Promise<Response> {
-  const view = isView(viewParam) ? viewParam : "web";
+/** The lesson `id` of `c` with its neighbours and its course's pages, or the reply that says why not. */
+function findLesson(c: Course, id: string) {
   const { library, error } = lessons(c);
   if (library === null) return json({ error: error?.message ?? "the lessons could not be loaded" }, 500);
   const { pages } = library;
   const i = pages.findIndex((p) => p.id === id);
   const page = pages[i];
   if (page === undefined) return json({ error: "no such lesson" }, 404);
-  const base = { course: c.name, view, lesson: page, prev: summary(pages[i - 1]), next: summary(pages[i + 1]), hasReference: referenceDocs(c).length > 0 };
-  if (view !== "web") return json(base);
+  return { library, page, base: { lesson: page, prev: summary(pages[i - 1]), next: summary(pages[i + 1]), hasReference: referenceDocs(c).length > 0 } };
+}
+
+/**
+ * One lesson, read: in either view it writes nothing to the record, so no page that can make a GET,
+ * such as another page's `<img>`, can change it (flyingrobots/school#321). The web view's encounter
+ * is opened with a POST (openLessonJson).
+ */
+function lessonJson(c: Course, id: string, viewParam: string | null): Response {
+  const view = isView(viewParam) ? viewParam : "web";
+  const found = findLesson(c, id);
+  if (found instanceof Response) return found;
+  return json({ course: c.name, view, ...found.base });
+}
+
+/**
+ * Opens one lesson in the web view: opens or resumes the learner's encounter and includes what is
+ * already answered in it, and any items due for review. A POST, so the write guard covers it.
+ */
+async function openLessonJson(c: Course, id: string, aidTracking: AidTracking, tz: string): Promise<Response> {
+  const found = findLesson(c, id);
+  if (found instanceof Response) return found;
+  const { library, page, base } = found;
+  const { pages } = library;
   // Any quiz of the course may come back for review at the top of this lesson (RFC 2 §5). `lesson` is
   // then what the encounter snapshotted, review included, and `review` holds each item's reason.
   const opened = await school.openLesson(c.name, page, aidTracking, [...library.byId.values()], tz);
@@ -584,7 +619,7 @@ async function lessonJson(c: Course, id: string, viewParam: string | null, aidTr
     return p?.type === "page" ? { id: p.id, title: p.title } : null;
   };
   const review = opened.review.map((r) => ({ ...r, from: home(r.blockId) }));
-  return json({ ...base, lesson: opened.page, encounterId: opened.encounter.id, answers: opened.answers, explanations: opened.explanations, review },
+  return json({ course: c.name, view: "web", ...base, lesson: opened.page, encounterId: opened.encounter.id, answers: opened.answers, explanations: opened.explanations, review },
     200, { "cache-control": "no-store" });
 }
 
@@ -650,7 +685,7 @@ const http = Bun.serve({
     console.error(`school: a request could not be answered: ${e.message}`);
     return json({ error: "School cannot answer this just now. It may be waiting for its record; try again in a moment." }, 503, { "cache-control": "no-store" });
   },
-  async fetch(req) {
+  async fetch(req, server) {
     // Before anything else, so that no route, present or future, answers a rebound name (flyingrobots/school#18).
     if (!hostAllowed(req.headers.get("host"), hosts)) {
       return json({ status: "refused", error: "this Host is not one of School's names; add it to SCHOOL_ALLOWED_HOSTS if it should be" }, 403);
@@ -746,6 +781,11 @@ const http = Bun.serve({
       return json(r.body, r.status);
     }
     if (req.method === "POST" && pathname === "/api/speak") return speakJson(await readJson(req));
+    if (req.method === "POST" && pathname === "/api/ask") {
+      // The answer streams for as long as the bridge's ask agents take; Bun's idle timeout must not end it first.
+      server.timeout(req, 0);
+      return askRoute(askDeps, await readJson(req));
+    }
     if (req.method === "POST" && pathname === "/api/installs/preview") return installPreviewJson(req);
     const cancel = /^\/api\/speak\/([^/]+)\/cancel$/.exec(pathname);
     if (req.method === "POST" && cancel !== null) {
@@ -769,6 +809,22 @@ const http = Bun.serve({
       if (!v.success) return new Response("Bad view", { status: 400 });
       await school.recordView(v.data);
       return new Response(null, { status: 204 });
+    }
+    const lessonPath = /^\/api\/courses\/([a-z0-9][a-z0-9-]*)\/lessons\/([\w-]+)$/.exec(pathname);
+    if (req.method === "POST" && lessonPath !== null) {
+      // Opens the lesson in the web view; its body is not read (flyingrobots/school#321).
+      const found = await registry.find(lessonPath[1]!);
+      if (found === null) return json({ error: "no such course" }, 404);
+      // An installed course listed but not served opens no lesson, as its GET reads none.
+      if (found.kind === "unavailable") return json({ error: found.course.reason }, 404);
+      const c = found.course;
+      const view = url.searchParams.get("view");
+      if (view !== null && view !== "web") return contained(c, json({ status: "invalid", error: "a lesson is opened in the web view; the slides view is read with a GET" }, 400));
+      const aid = aidParam(url.searchParams);
+      if (aid === null) return contained(c, json({ status: "invalid", error: `aid must be a known capture version: ${AID_CAPTURE_VERSIONS.join(", ")}` }, 400));
+      const tz = await zoneParam(url.searchParams);
+      if (tz === null) return contained(c, json(BAD_ZONE, 400));
+      return contained(c, await openLessonJson(c, lessonPath[2]!, aid.aid, tz));
     }
     if (req.method === "POST" && pathname.startsWith("/api/")) return notFound();
     if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
@@ -807,6 +863,13 @@ const http = Bun.serve({
     if (pathname === "/api/review") return reviewJson(url.searchParams);
     if (pathname === "/api/activity") return activityJson(url.searchParams);
     if (pathname === "/api/showcase") return showcaseJson();
+    // A lesson's conversations about its passages (RFC 6 Table 5.4), from the record.
+    const talk = /^\/api\/courses\/([a-z0-9][a-z0-9-]*)\/lessons\/([\w-]+)\/conversations$/.exec(pathname);
+    if (talk !== null) {
+      const found = (await registry.current()).find(talk[1]!);
+      if (found === null || found.kind === "unavailable") return json({ error: "no such course" }, 404);
+      return contained(found.course, json(await school.lessonConversations(found.course.name, talk[2]!), 200, { "cache-control": "no-store" }));
+    }
     const api = /^\/api\/courses\/([a-z0-9][a-z0-9-]*)(?:\/lessons\/([\w-]+))?$/.exec(pathname);
     if (api !== null) {
       const found = await registry.find(api[1]!);
@@ -815,14 +878,7 @@ const http = Bun.serve({
       if (found.kind === "unavailable") return api[2] === undefined ? contained(found.course, unavailableJson(found.course)) : json({ error: found.course.reason }, 404);
       const c = found.course;
       if (api[2] === undefined) return contained(c, await courseJson(c));
-      const aid = aidParam(url.searchParams);
-      if (aid === null) return json({ status: "invalid", error: `aid must be a known capture version: ${AID_CAPTURE_VERSIONS.join(", ")}` }, 400);
-      const tz = await zoneParam(url.searchParams);
-      if (tz === null) return json(BAD_ZONE, 400);
-      const view = url.searchParams.get("view");
-      const refused = isView(view) && view !== "web" ? null : guardLessonOpen(req);
-      if (refused !== null) return contained(c, refused);
-      return contained(c, await lessonJson(c, api[2], view, aid.aid, tz));
+      return contained(c, lessonJson(c, api[2], url.searchParams.get("view")));
     }
     if (pathname.startsWith("/api/")) return json({ error: "not found" }, 404);
 
