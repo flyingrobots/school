@@ -663,7 +663,7 @@ function posts(p: Page) {
     if (
       r.method() === "POST" &&
       pathname.startsWith("/api/") &&
-      !pathname.startsWith("/api/courses/")
+      !/^\/api\/courses\/[^/]+\/lessons\/[^/]+$/.test(pathname)
     )
       sent.push({ path: pathname, body: r.postDataJSON() })
   })
