@@ -37,3 +37,31 @@ test("every phrase for every lesson of up to three quizzes is one of RFC 5's fou
     )
   ).toEqual([])
 })
+
+// The phrases themselves, from RFC 5 §4.7's own course page line, and the singular a lesson of one
+// quiz needs: the sweep above accepts any count and either noun, so it cannot tell these apart.
+test("a lesson's phrases count its own quizzes, in RFC 5's course page line and in the singular", () => {
+  expect(
+    lessonHoldingWords({
+      quizzes: 3,
+      mastery: { notStarted: 0, settling: 0, holding: 2, faded: 1 },
+    })
+  ).toEqual(["2 of 3 quizzes holding", "1 ready for another look"])
+  expect(
+    lessonHoldingWords({
+      quizzes: 1,
+      mastery: { notStarted: 0, settling: 0, holding: 1, faded: 0 },
+    })
+  ).toEqual(["1 of 1 quiz holding"])
+  expect(
+    lessonHoldingWords({
+      quizzes: 4,
+      mastery: { notStarted: 1, settling: 1, holding: 1, faded: 1 },
+    })
+  ).toEqual([
+    "1 of 4 quizzes holding",
+    "1 still settling",
+    "1 ready for another look",
+    "1 not started yet",
+  ])
+})

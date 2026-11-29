@@ -6,8 +6,8 @@ real School server whose progress the test records through `POST /api/answer`. T
 cases (COURSE-25 to COURSE-27) are in `server/course-mastery.test.ts`: a real School server at a
 fixed clock (`SCHOOL_TEST_CLOCK`) over a record the test writes through the port. The page's
 mastery cases (COURSE-28 to COURSE-32) are in `web/test/course.test.ts`, over a course whose record
-the test writes through the port relative to now, and the shared words' sweep (COURSE-33) is in
-`web/test/holding.test.ts`.
+the test writes through the port relative to now, and the shared words' sweep and phrases
+(COURSE-33 and COURSE-34) are in `web/test/holding.test.ts`.
 
 | ID | Case | Oracle | Status | Test |
 | --- | --- | --- | --- | --- |
@@ -44,3 +44,4 @@ the test writes through the port relative to now, and the shared words' sweep (C
 | COURSE-31 | No quizzes | A lesson with no quizzes says "No quizzes" and has no holding words | implemented | `how each lesson is holding > a lesson with no quizzes says nothing about holding` |
 | COURSE-32 | No browser storage | After the page shows holding words, `localStorage`, `sessionStorage` and every IndexedDB store are empty | implemented | `how each lesson is holding > nothing is written to browser storage` |
 | COURSE-33 | Voice | For every split of up to three quizzes into the four states, each phrase is one of Table 4.7's and contains no "wrong", "fail", "mistake", "incorrect", "forgot", "attempt", `%`, "score", "strength" or decimal; a lesson says something exactly when it has quizzes | implemented | `web/test/holding.test.ts`: `every phrase for every lesson of up to three quizzes is one of RFC 5's four words and passes the voice test` |
+| COURSE-34 | Phrases | A lesson of 2 holding and 1 faded says "2 of 3 quizzes holding" and "1 ready for another look" (RFC 5 §4.7's course page line); one of 1 holding says "1 of 1 quiz holding"; one of each of 4 says its four phrases in the order holding, settling, faded, not started | implemented | `web/test/holding.test.ts`: `a lesson's phrases count its own quizzes, in RFC 5's course page line and in the singular` |
