@@ -100,7 +100,7 @@ async function openPostgresRecord(url: string): Promise<Opened> {
     const refusals = await loginRefusals(pool);
     if (refusals.length > 0) {
       throw new Refused(`the server logs into Postgres only as ${APP}, with none of the privileges its login check refuses ` +
-        `(docs/topics/architecture/README.md, "The login check"); this one ${refusals.join("; ")}. Give the server school_app's URL, and the owner's or superuser's URL only to the migrate job (server/migrate.ts)`);
+        `(docs/topics/architecture/README.md, "The login check"); this one ${refusals.join("; ")}. Give the server school_app's URL, and the superuser's URL only to the migrate job (server/migrate.ts)`);
     }
     // No migrations here: the migrate job applied them before the server started.
     return { sql: bunSql(pool, APP), applied: [], where: `Postgres at ${redact(url)} as ${APP}`, close: () => pool.close() };
@@ -352,7 +352,7 @@ $$`;
 const APP_PASSWORD = /^[A-Za-z0-9]{20,}$/;
 
 /**
- * The migrate job (flyingrobots/school#91): connected with `url`, the owner's or superuser's URL,
+ * The migrate job (flyingrobots/school#91): connected with `url`, the superuser's URL,
  * apply every pending migration as school_owner (server/db/migrate.ts), then strip `owner`
  * (school_owner; a test names a role of its own) of any login or other attribute, make school_app
  * a login with `appPassword` and nothing else, and revoke PUBLIC's TEMPORARY on this database so the

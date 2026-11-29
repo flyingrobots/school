@@ -1,4 +1,4 @@
-// The server logs into Postgres as school_app, and only the migrate job holds the owner's or the
+// The server logs into Postgres as school_app, and only the migrate job holds the
 // superuser's URL (flyingrobots/school#91; RFC 3 v0.4.0 §3.1). On the real Postgres server the
 // Bun.SQL tests use (SCHOOL_TEST_POSTGRES_URL, a superuser URL); skipped without it, and CI fails a
 // run that skips it (server/testing/postgres-gate.ts).
