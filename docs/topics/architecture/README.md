@@ -3,8 +3,8 @@ title: "School's architecture"
 author: "Claude (Opus 5.5), agent-written at the maintainer's request. Not yet reviewed by a human."
 created: 2026-11-22
 updated: 2026-11-27
-version: 1.5.2
-status: "Living reference. Describes flyingrobots/school as read at commit a959505, plus the bridge's `POST /ask` (flyingrobots/school#226), with the record on Postgres since flyingrobots/school#47 and SQLite deleted by flyingrobots/school#49; proposals are in RFCs 2 and 3."
+version: 1.6.0
+status: "Living reference. Describes flyingrobots/school as read at commit a959505, plus the bridge's `POST /ask` (flyingrobots/school#226) and `POST /author` (flyingrobots/school#259), with the record on Postgres since flyingrobots/school#47 and SQLite deleted by flyingrobots/school#49; proposals are in RFCs 2 and 3."
 ---
 
 # School's architecture
@@ -12,7 +12,7 @@ status: "Living reference. Describes flyingrobots/school as read at commit a9595
 This page is a reference for how School is built **today**. It describes nothing that is only
 proposed; for that, read [RFC 2](../../rfc/0002-lessons-written-for-each-learner.md) and
 [RFC 3](../../rfc/0003-postgres-functions-and-generated-types.md). Terms are defined in the
-[glossary](../../glossary.md). Every claim was read from the code at commit `a959505`, except the bridge's `POST /ask` paragraph, which was read from `bridge/ask.ts` on the branch of flyingrobots/school#226.
+[glossary](../../glossary.md). Every claim was read from the code at commit `a959505`, except the bridge's `POST /ask` paragraph, which was read from `bridge/ask.ts` on the branch of flyingrobots/school#226, and its `POST /author` paragraphs, read from `bridge/author.ts` on the branch of flyingrobots/school#259.
 
 ## Contents
 
@@ -799,16 +799,73 @@ delta is ignored. A caller that hangs up stops the agent, and `agent` in the end
 unless the caller received some of that agent's words. The cases are in the
 [test plan](test-plan.md#asking-the-bridge-a-question).
 
-Every kill, of a grading agent or a question's, sends SIGKILL to the agent's process group and
+Every kill, of a grading agent, a question's or a draft's, sends SIGKILL to the agent's process group and
 sends it again every 50 ms until the pipes close, for at most 500 ms. A child the agent forks just
 as the first signal lands can miss it and hold the pipes; a later one ends it, so it cannot hold
-either queue. The sweep stops by 500 ms because once the group is empty its number can be reused,
+any queue. The sweep stops by 500 ms because once the group is empty its number can be reused,
 and a kill that lands after the pipes have closed starts no sweep: it ends the agent alone, never
 its group. Group numbers 0 and 1 are never swept
 (flyingrobots/school#285; the cases are in the [test plan](test-plan.md#killing-an-agent-flyingrobotsschool285)).
 After any kill the bridge waits 500 ms for the agent's pipes to close, then stops reading them: a
 child that left the process group (`setsid`) is out of every sweep's reach and is left running,
-but it cannot hold either queue, and the next agent runs (flyingrobots/school#349).
+but it cannot hold any queue, and the next agent runs (flyingrobots/school#349).
+
+The bridge also drafts a course, for the authoring route RFC 9 plans. No part of School calls it
+yet: the server's side is a later RFC 9 task. `POST /author` takes a JSON body (`content-type:
+application/json`, with the bridge's bearer token like every route)
+`{ prompt, files, guide, deadline_ms }`. `prompt` is 1 to 200,000 characters. `files` and `guide`
+are each a list of at least one `{ path, base64 }`, and each list is held to RFC 7's limits on its
+own. The whole body is also held to Bun's default of 128 MiB, so both lists near their limits at
+once (base64 adds a third) are answered 413 with no body. `deadline_ms`, optional, is a positive whole number of milliseconds, counted from when the
+draft leaves the queue: a running agent is killed when it passes, and no further agent is started. A body that breaks any
+of these rules, or layer 1 below, is answered 400 with `{ "status": "invalid", "error" }` and
+nothing runs; a wrong token is 401, another method 405, and a body not declared JSON 415. Any other
+request is answered 200 with the stream described below, whatever the draft's outcome: its `end`
+line says whether it succeeded.
+
+Its agents are a third list in the bridge's file, `author`, `{ "timeout_seconds": 900, "agents":
+[...] }`. The list is optional: without it the bridge runs as before, and `POST /author` answers
+with one failed `end` line naming the file. Its timeout defaults to 900 seconds, which is also the
+largest any list accepts. The list is not shown by `GET /health` or reordered by `PUT /config`,
+which keep it as written. Drafts have a queue of their own, so a draft never delays a grading or a
+question, and drafts run one at a time. Until RFC 9's next task confines an agent's tools (layers
+2 and 3), an agent in this list runs with the bridge user's full reach: declare one only to try the
+route with an agent you would trust in that folder.
+
+Each attempt runs in a fresh folder that holds only the draft and the skill, and is deleted after
+the attempt, whatever its outcome, or by the bridge's stop when it is stopped mid-draft. An agent
+the system cannot start is a failed attempt naming the program and the system's code, and the
+next agent runs:
+
+```text
+<fresh folder from mkdtemp>/
+  course/   the files sent under "files"
+  guide/    the files sent under "guide", which must include SKILL.md
+```
+
+_Listing 3. An authoring agent's working folder, its working directory. The bridge writes no
+settings file into it: confining the agent's tools is its command's job (RFC 9 Table 5.2, layers 2
+and 3)._
+
+| Layer | What the bridge does |
+| --- | --- |
+| Before anything is written | Refuses (400) a path that is absolute, empty, holds `..`, `.`, an empty part, a backslash or a NUL, names a file twice under the extractor's full case folding (as APFS does: `s` and `ſ`, `σ` and `ς`), or names a file and a folder the same, a guide path holding a line break (the guide's manifest has one line a file), and content that is not padded base64; and RFC 7's limits: 2,000 files, 8 MiB each, 64 MiB in all, paths of 255 bytes at most 8 folders deep |
+| What comes back | After the agent exits and its process group is killed, walks `course/` with `lstat`, never following a link, and returns only regular files under `course.json`, `lessons/`, `reference/`, `OBJECTIVES.md` and `RESOURCES.md`. A symlink, a file that is neither regular nor a folder, an entry it cannot read or look up (`unreadable`), a `course/` that is not a folder, or a limit passed refuses the draft and names the path (null for `course/` itself, for a missing `course/` or one that is a symlink or a file, both `no-course`, and for the file count and the total size, which no one path passes). The reasons are `no-course`, `symlink`, `not-regular`, `unreadable`, `too-many-files`, `file-too-large`, `total-too-large`, `path-too-long` and `too-deep`; anything else, in `course/` or outside it, is not returned. A folder the agent locked (`chmod 000`), and on macOS a file flag (`chflags uchg`) or deny-delete ACL it set, is taken away again, pass after pass while one lock hides another, so the working folder is still deleted. Each file is opened without following a link and without blocking (a file swapped for a named pipe is refused, not waited on), and read only up to the size checked |
+
+_Table 2. The two layers of confinement in the bridge itself (RFC 9 Table 5.2, layers 1 and 4).
+The server is to check the returned files again with RFC 7's extractor._
+
+It answers `application/x-ndjson`: a `{"type":"step","tool","path"}` line for each tool an agent with
+output `claude-stream-json` uses, naming the path relative to the folder when it is under it and
+as the agent gave it otherwise, never the content; a `{"type":"heartbeat"}` line every 30 seconds while an agent runs (none while the draft waits in the queue);
+on success one `{"type":"files","files":[{ path, base64 }]}` line with the paths under `course/`;
+then one `{"type":"end"}` line with `status` (`succeeded`, `refused` or `failed`), `agent`, `usage`,
+`error`, `refusal` (`reason` and `path`, or null), `guide_sha256` and every attempt. A step's path, a refusal's path and an `error` hold text the agent or the bridge's host chose (a missing list's `error` names the file's path on the host), so a caller shows them to the maintainer, never to a learner. The bridge's log holds `bridge.author.start`, one `bridge.author.attempt` per attempt and `bridge.author.end` for every request it answers with a stream (a missing list is a start and a failed end, with no attempt); a request refused with 400 before the stream writes no line. Any other output
+kind sends no steps, and its draft still comes back. `guide_sha256` is the SHA-256 of the manifest
+of the `guide/` files as written into the folder, in the form `server/skill.ts` uses, so the digest
+School records names exactly the files the agent had. As on `POST /ask`, the next agent is tried
+only before the first step, and a caller that hangs up stops the agent. The cases are in the
+[test plan](test-plan.md#drafting-a-course-in-the-bridge).
 
 The bridge also reads aloud: it hands text the server built to the AI-TTS daemon on the host's
 Unix socket, for synthesis only, and serves the audio back for the browser to play
@@ -820,7 +877,7 @@ gap in handling a malformed reply.
 ### The bridge's output
 
 The bridge writes JSON Lines on stdout: one JSON object per line, each with a `kind` beginning
-`bridge.` and the time `at`. No line contains a prompt or an answer.
+`bridge.` and the time `at`. No line contains a prompt, an answer or a file.
 
 | `kind` | When |
 | --- | --- |
@@ -828,6 +885,7 @@ The bridge writes JSON Lines on stdout: one JSON object per line, each with a `k
 | `bridge.listening` | Once it listens: `host` and the `port` it got (the OS's choice for port `0`) |
 | `bridge.run.start`, `bridge.attempt`, `bridge.run.end` | Each `POST /run`, its attempts, and its outcome |
 | `bridge.ask.start`, `bridge.ask.attempt`, `bridge.ask.end` | Each `POST /ask`, its attempts with how many deltas each passed on, and its outcome with the token counts; never the question or the answer |
+| `bridge.author.start`, `bridge.author.attempt`, `bridge.author.end` | Each `POST /author` with its file counts, its attempts with how many steps each passed on (a refused attempt's `error` is the refusal's reason alone), and its outcome with the files and bytes returned, the refusal's reason, the guide's digest and the token counts; never the prompt, a path the agent chose or a file (a configured program's path can appear in `error`) |
 | `bridge.test` | Each `POST /test` |
 | `bridge.config.saved` | Each accepted `PUT /config` |
 | `bridge.speak.submit`, `bridge.speak.cancel` | Each text submitted to AI-TTS, and each cancelled ([reading aloud](../reading-aloud/README.md)); never the text |
@@ -838,7 +896,8 @@ A refusal to start is one `bridge.error` line and exit 2: a token under 16 chara
 is not a port, an unreadable configuration file, or a port already in use, whose line also carries
 `host`, `port` and `code: "EADDRINUSE"`. Any other uncaught throw or rejection is one `bridge.error`
 line with only its message, never a stack, and exit 1. A request handler that throws logs a
-`bridge.error` line and answers 500. The cases are in the [test plan](test-plan.md#the-bridges-output).
+`bridge.error` line and answers 500. A draft that throws logs only the error's kind and code, such
+as `a draft failed: Error (EEXIST)`, since its message could name a path the agent chose. The cases are in the [test plan](test-plan.md#the-bridges-output).
 Output that Bun itself or a native module writes straight to the file descriptors, a hard crash
 and a signal kill are outside this: they are not lines. Every line names its published schema in `bridge/schemas/`
 and carries the process's `run` id; `--help`, `--schema` and `--human` are in
@@ -859,9 +918,9 @@ and carries the process's `run` id; `--help`, `--schema` and `--human` are in
 | The quotes | Each quote is checked to occur in the source it names, by grading's check (`quoteFound` in `server/core/school.ts`, which `checkQuotes` uses). Every quote is stored with `checked`; the page is sent only the checked ones |
 | The reply | `school.record_reply` stores the answer as shown, its quotes, the agent and the token counts, or a failure with whatever text reached the page. A browser that goes away stops nothing: the bridge's answer is read to its end and stored |
 
-_Table 2. The steps of `POST /api/ask`, in order, so the first that refuses answers: a lesson too long to send is 400 even with no bridge, and a resend whose conversation has since grown past the cap is 400, not 409. Everything before the stream answers in JSON; from the first line on, the answer is NDJSON._
+_Table 3. The steps of `POST /api/ask`, in order, so the first that refuses answers: a lesson too long to send is 400 even with no bridge, and a resend whose conversation has since grown past the cap is 400, not 409. Everything before the stream answers in JSON; from the first line on, the answer is NDJSON._
 
-The answer is one JSON object per line, each checked by the `AskLine` schema in `server/ask.ts`. The lines come in the order of Table 3.
+The answer is one JSON object per line, each checked by the `AskLine` schema in `server/ask.ts`. The lines come in the order of Table 4.
 
 | `type` | Fields | When |
 | --- | --- | --- |
@@ -871,7 +930,7 @@ The answer is one JSON object per line, each checked by the `AskLine` schema in 
 | `done` | `agent`: the agent that answered | Last, after `sources` |
 | `failed` | `error`, in words | Last, instead of `sources` and `done`, when the answer failed or could not be stored |
 
-_Table 3. The lines of `POST /api/ask`'s answer. A page reads `stored` first and then exactly one of `done` or `failed` last; a stream that ends with neither (the server stopped, or the connection was cut) has no reply the page can trust, and the lesson's conversations, read again, say what the record holds. Once the stream has begun the status is 200, so a failed answer is told by its `failed` line, not by the status._
+_Table 4. The lines of `POST /api/ask`'s answer. A page reads `stored` first and then exactly one of `done` or `failed` last; a stream that ends with neither (the server stopped, or the connection was cut) has no reply the page can trust, and the lesson's conversations, read again, say what the record holds. Once the stream has begun the status is 200, so a failed answer is told by its `failed` line, not by the status._
 
 `GET /api/courses/:c/lessons/:id/conversations` answers the lesson's conversations as the record holds them (`Conversation` in `server/core/model.ts`), in `seq` order: each `{ conversationId, blockId, passage, seq, at, questions }`, and each question `{ questionId, encounterId, text, seq, exposureSeq, at, reply }`, where `reply` is null until stored, then `{ status, error, text, sources, agent, model, usage, seq, at }`.
 
@@ -947,7 +1006,7 @@ The identity check misses one case: a mount made after School started, since the
 
 ### Fetching a course repository
 
-`fetchCommit` (`server/fetch-commit.ts`, RFC 7 §6) fetches one commit of a course repository into a new bare repository, `<staging>/repo.git`, and answers the commit's full hash. The [install preview](#previewing-an-install) calls it with a staging folder under the course store. The URL and the server are hostile, so School checks the commit, then the URL, then the host's addresses, then the staging folder, and only then runs git. Table 4 lists the rules in that order, and the first rule broken gives the refusal. Any refusal deletes the staging folder, or never makes it. Every git process, here and in extraction, runs through one hardened runner, `server/git-run.ts` (flyingrobots/school#314): a fresh environment, the system and global configuration off, `core.hooksPath=/dev/null`, `GIT_CEILING_DIRECTORIES`, `--git-dir` for every command but `init`, a time limit with a process-group kill, and capped output. The runner refuses the configuration and arguments it knows would override its always-on flags: a key naming one, an include, an alias, a `hook.*` key (git 2.54 and later run a hook declared there whatever `core.hooksPath` says), or an option before git's command. The flags set those three keys and no more: a caller can still ask for what they do not cover, such as `fetch.recurseSubmodules`, and owns that choice. The runner guards School's own callers against a mistake, and is not a sandbox for configuration anyone else chooses. A new git caller uses it rather than starting git itself. `server/git-run.test.ts` pins the exact environment, and every flag each caller passes before git's command except fetching's address pin, which that test's URL (an address) does not use, and its CA file, which only tests supply; FETCH-19 shows the pin is used.
+`fetchCommit` (`server/fetch-commit.ts`, RFC 7 §6) fetches one commit of a course repository into a new bare repository, `<staging>/repo.git`, and answers the commit's full hash. The [install preview](#previewing-an-install) calls it with a staging folder under the course store. The URL and the server are hostile, so School checks the commit, then the URL, then the host's addresses, then the staging folder, and only then runs git. Table 5 lists the rules in that order, and the first rule broken gives the refusal. Any refusal deletes the staging folder, or never makes it. Every git process, here and in extraction, runs through one hardened runner, `server/git-run.ts` (flyingrobots/school#314): a fresh environment, the system and global configuration off, `core.hooksPath=/dev/null`, `GIT_CEILING_DIRECTORIES`, `--git-dir` for every command but `init`, a time limit with a process-group kill, and capped output. The runner refuses the configuration and arguments it knows would override its always-on flags: a key naming one, an include, an alias, a `hook.*` key (git 2.54 and later run a hook declared there whatever `core.hooksPath` says), or an option before git's command. The flags set those three keys and no more: a caller can still ask for what they do not cover, such as `fetch.recurseSubmodules`, and owns that choice. The runner guards School's own callers against a mistake, and is not a sandbox for configuration anyone else chooses. A new git caller uses it rather than starting git itself. `server/git-run.test.ts` pins the exact environment, and every flag each caller passes before git's command except fetching's address pin, which that test's URL (an address) does not use, and its CA file, which only tests supply; FETCH-19 shows the pin is used.
 
 | Rule | Refused with |
 | --- | --- |
@@ -964,9 +1023,9 @@ The identity check misses one case: a mount made after School started, since the
 | Each git process finishes within 60 seconds. The fetched repository stays within 64 MiB on disk: School measures it every 100 ms while git runs and again when git ends (RFC 7 Table 6.2). Passing either limit kills git's whole process group | `timeout`, `too-large` |
 | git fetches the commit, and the object is a commit, not a tree or blob | `git-failed`, `not-a-commit` |
 
-_Table 4. What `fetchCommit` checks, in the order the code checks it. Every refusal carries a sentence naming what was refused._
+_Table 5. What `fetchCommit` checks, in the order the code checks it. Every refusal carries a sentence naming what was refused._
 
-git is pinned to the addresses School checked. `http.curloptResolve=HOST:443:ADDRESS[,ADDRESS]` hands them to libcurl, so git never looks the host up again, and a second answer from DNS (rebinding) is never used. Only a plain host name can be pinned this way: libcurl reads a name starting with `-` as "remove this entry", so Table 4 refuses such a name before any lookup. Redirects are not followed (`http.followRedirects=false`), because a redirect could lead to a host or port the pin does not cover. git runs with a fresh environment: no system or global configuration, `HOME` set to the staging folder (so no `.netrc`), `GIT_TERMINAL_PROMPT=0`, no askpass, an empty `credential.helper`, an empty `http.proxy` (which also overrides a proxy in the environment), `core.hooksPath=/dev/null`, `transfer.fsckObjects`, no submodules, and `git init --bare --template=`. The bare repository is made first. Every later git command, `ls-remote` included, names that repository with `--git-dir` and starts in it, and `GIT_CEILING_DIRECTORIES` stops git looking above the staging folder. So a git repository around the course store adds no configuration, such as a header, a URL rewrite or a proxy. The fetch is `git fetch --depth=1 --no-tags --no-recurse-submodules <url> <hash>`, so the repository holds that one commit and nothing is checked out. `refs/heads/course` then points at the commit, so nothing prunes it before it is read. When git exits, School kills its process group, so no helper it started outlives it. A host that will not serve a commit by its hash fails as `git-failed`, with git's own message.
+git is pinned to the addresses School checked. `http.curloptResolve=HOST:443:ADDRESS[,ADDRESS]` hands them to libcurl, so git never looks the host up again, and a second answer from DNS (rebinding) is never used. Only a plain host name can be pinned this way: libcurl reads a name starting with `-` as "remove this entry", so Table 5 refuses such a name before any lookup. Redirects are not followed (`http.followRedirects=false`), because a redirect could lead to a host or port the pin does not cover. git runs with a fresh environment: no system or global configuration, `HOME` set to the staging folder (so no `.netrc`), `GIT_TERMINAL_PROMPT=0`, no askpass, an empty `credential.helper`, an empty `http.proxy` (which also overrides a proxy in the environment), `core.hooksPath=/dev/null`, `transfer.fsckObjects`, no submodules, and `git init --bare --template=`. The bare repository is made first. Every later git command, `ls-remote` included, names that repository with `--git-dir` and starts in it, and `GIT_CEILING_DIRECTORIES` stops git looking above the staging folder. So a git repository around the course store adds no configuration, such as a header, a URL rewrite or a proxy. The fetch is `git fetch --depth=1 --no-tags --no-recurse-submodules <url> <hash>`, so the repository holds that one commit and nothing is checked out. `refs/heads/course` then points at the commit, so nothing prunes it before it is read. When git exits, School kills its process group, so no helper it started outlives it. A host that will not serve a commit by its hash fails as `git-failed`, with git's own message.
 
 The request names only the URL, the commit and the staging folder. The git program, the network (resolver, address check, ports, CA file) and the limits are a separate second argument, `FetchTesting`. Only tests pass it, to reach a local server, and no route may build it from a client's input.
 
@@ -987,7 +1046,7 @@ A refusal at any stage deletes the preview's folder and answers 422. This one is
   "message": "0001-places-worth-twice.json > places-worth-twice > places-practice > places-q-worth: exactly one choice must be correct" }
 ```
 
-`stage` is `fetch`, `extract` or `check`. `reason` is the fetch's reason (Table 4), the extraction's (`unsafe-name`, `case-collision`, `symlink`, `submodule`, `lfs-pointer`, `too-many-files`, `file-too-large`, `total-too-large`, `path-too-long`, `too-deep`, `not-a-commit`, `bad-destination`, `timeout`, `git-failed`), or `invalid` for the check. `path` is the tree path or course file it concerns, or null. `message` is the stage's own sentence, git's error output included for `git-failed`, with any path inside the store made relative to the course. It is text from the server and from git, and a client shows it as text, never as HTML.
+`stage` is `fetch`, `extract` or `check`. `reason` is the fetch's reason (Table 5), the extraction's (`unsafe-name`, `case-collision`, `symlink`, `submodule`, `lfs-pointer`, `too-many-files`, `file-too-large`, `total-too-large`, `path-too-long`, `too-deep`, `not-a-commit`, `bad-destination`, `timeout`, `git-failed`), or `invalid` for the check. `path` is the tree path or course file it concerns, or null. `message` is the stage's own sentence, git's error output included for `git-failed`, with any path inside the store made relative to the course. It is text from the server and from git, and a client shows it as text, never as HTML.
 
 A course that passes answers 200. This is the example course as PREVIEW-1 and PREVIEW-12 check it, with progress already under its name; the URL is illustrative, and the preview id and hash are shortened:
 
