@@ -2,7 +2,7 @@
 // school_app (RFC 3 v0.4.0 §3.1, §4; flyingrobots/school#47, flyingrobots/school#91).
 //
 // - `postgres://...`: Bun.SQL, logged in as school_app with its own password. The server never
-//   migrates a Postgres record and never holds the owner's or the superuser's URL: the migrate job
+//   migrates a Postgres record and never holds the superuser's URL: the migrate job
 //   does that, before the server starts (`migrateRecord` below; `server/migrate.ts`; the `migrate`
 //   service in server/compose.yaml). Before serving, the server runs the login check
 //   (`loginRefusals`): the login is school_app, with none of the role attributes, memberships,
