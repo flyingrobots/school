@@ -82,7 +82,7 @@ the chain returns.
 | KILL-5 | Kill after the pipes closed | A timeout, or a hang-up, landing after the agent's pipes closed and before it exits starts no sweep (the sweep counter is unchanged), for `POST /run` and `POST /ask` | implemented | `bridge/run.test.ts`: `a kill after the agent's pipes closed starts no sweep`; `bridge/ask.test.ts`: `a hang-up after the ask agent's pipes closed starts no sweep` |
 | KILL-6 | Not a group | `sweepGroup` with 0, 1, a negative, fractional or non-finite number sends no signal (the signal function is injected) | implemented | `bridge/run.test.ts`: `sweepGroup signals no group that is not a real one, and a real one once` |
 
-_Table 2. The agent kill's cases. The ask route uses the same sweep (`sweepGroup` in `bridge/run.ts`)._
+_Table 2. The agent kill's cases. The ask and author routes use the same sweep (`sweepGroup` in `bridge/run.ts`)._
 
 ## The course store (flyingrobots/school#233)
 
@@ -306,5 +306,6 @@ The bridge's `POST /author` and its `author` list (RFC 9 Table 5.1, flyingrobots
 | AUTHOR-15 | Heartbeat | A heartbeat at the interval asked for while the agent works (the route asks for 30 s) | implemented | `bridge/author.test.ts`: `a heartbeat is sent at the interval asked for while the agent works` |
 | AUTHOR-16 | Left running | A child the agent leaves in its process group after it exits is killed before the folder is read: it never leaves its mark a second later (fails with the group kill after a normal exit removed) | implemented | `bridge/author.test.ts`: `anything the agent left running when it exited is killed before its folder is read` |
 | AUTHOR-17 | Unreadable | A folder under `course/` at mode 000, `reference/` at 400, a file at 000, `course/` at 000 and the working folder at 000 each refuse the draft as `unreadable`, naming the first entry the walk cannot read (null for `course/` itself), and the folder is gone | implemented | `bridge/author.test.ts`: `an entry the walk cannot read, a folder or a file, refuses the draft as unreadable, and the folder is still deleted` |
+| AUTHOR-18 | The kill's sweep | A timeout starts one sweep of the agent's group, through `sweepGroup` as KILL-1 to KILL-6 test it; a hang-up after the agent's pipes closed starts none (fails on the route's own unbounded sweep) | implemented | `bridge/author.test.ts`: `an author agent's timeout starts one sweep of its group; a hang-up after its pipes closed starts none` |
 
 _Table 10. The draft's cases. No case runs a real agent CLI; whether the shipped commands confine the agent is RFC 9 task 4._

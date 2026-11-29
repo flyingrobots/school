@@ -34,7 +34,7 @@ import { dirname, join } from "node:path";
 import { DEFAULT_LIMITS, folded, type Limits } from "../server/extract-tree.ts";
 import { folderManifest, manifestDigest } from "../server/skill.ts";
 import { readLines } from "./ask.ts";
-import { answerText, claudeStreamLine, usageOf, type Agent, type AuthorConfig, type Usage } from "./run.ts";
+import { answerText, claudeStreamLine, sweepGroup, usageOf, type Agent, type AuthorConfig, type Usage } from "./run.ts";
 import { expand, usesPlaceholder } from "./template.ts";
 
 export type { AuthorConfig } from "./run.ts";
@@ -219,16 +219,16 @@ async function draft(agent: Agent, job: AuthorJob, timeoutMs: number, limits: Au
       stdin: usesPlaceholder(agent.argv, "{prompt}") ? "ignore" : new TextEncoder().encode(job.prompt),
     });
     let why: string | null = null;
-    let sweep: ReturnType<typeof setInterval> | null = null;
+    const sweep: { stop?: () => void } = {};
+    let done = false; // set once the pipes have closed: the group may be empty, so no sweep starts
     let grace: ReturnType<typeof setTimeout> | null = null;
     const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
-    const hit = () => { try { process.kill(-proc.pid, "SIGKILL"); } catch {} };
     const kill = (reason: string) => {
       why ??= reason;
-      hit();
-      // As in ask.ts: sweep the group for a child forked as the signal landed, and stop reading
-      // pipes a child that left the group holds open once the kill has had its grace.
-      sweep ??= setInterval(hit, 50);
+      if (done) { proc.kill("SIGKILL"); return; } // the agent itself, still unreaped; not its group
+      // As in run.ts and ask.ts: sweep the group for a child forked as the signal landed, and stop
+      // reading pipes a child that left the group holds open once the kill has had its grace.
+      sweep.stop ??= sweepGroup(proc.pid);
       grace ??= setTimeout(() => { for (const r of readers) r.cancel().catch(() => {}); }, PIPE_GRACE_MS);
     };
     const timer = setTimeout(() => kill(`timed out after ${Math.round(timeoutMs / 1000)} s`), timeoutMs);
@@ -251,13 +251,14 @@ async function draft(agent: Agent, job: AuthorJob, timeoutMs: number, limits: Au
       readLines(proc.stdout, onLine, !streaming, () => kill("produced more than 160 MiB of output"), readers, MAX_OUTPUT),
       readLines(proc.stderr, () => {}, false, () => kill("produced more than 160 MiB of error output"), readers, MAX_OUTPUT),
     ]);
-    if (sweep !== null) clearInterval(sweep);
+    done = true;
+    sweep.stop?.();
     if (grace !== null) clearTimeout(grace);
     const exitCode = await proc.exited;
     clearTimeout(timer);
     if (beat !== null) clearInterval(beat);
     job.signal?.removeEventListener("abort", gone);
-    hit(); // anything it left running in the background, before its folder is read
+    try { process.kill(-proc.pid, "SIGKILL"); } catch {} // anything it left running in the background, before its folder is read
 
     const base = { agent: agent.name, exitCode, ms: Date.now() - started, steps };
     const failed = (error: string) => ({ attempt: { ...base, status: "failed" as const, error }, guide, outcome: { kind: "none" as const } });
