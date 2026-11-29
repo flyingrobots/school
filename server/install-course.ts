@@ -264,6 +264,14 @@ export function courseInstaller(sources: InstallSources): (body: unknown) => Pro
 }
 
 /**
+ * Why the course store is not School's alone, in words, or null: see the round-3 review of
+ * flyingrobots/school#362. Not implemented yet.
+ */
+export function storeProblem(_store: string, _uid: number | undefined = process.getuid?.()): string | null {
+  return null;
+}
+
+/**
  * Deletes every entry of `<store>/courses/` that is not the folder of an install in `current`, as
  * School does at start (RFC 7 §5.1): a crash between an install's move and its record leaves such a
  * folder. A symlink is removed, never followed; a `courses/` that is not a real folder is not swept.

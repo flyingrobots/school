@@ -11,7 +11,7 @@
 // an expired preview are not checked over HTTP. docs/topics/architecture/test-plan.md lists these
 // by ID. Oracle: the issue's sections 2d and 2e, and RFC 7 §5.1 and §8.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDatabase } from "./adapters/database.ts";
@@ -23,7 +23,7 @@ import { installPreviewed } from "./install-course.ts";
 import { previewInstall, type Previews } from "./install-preview.ts";
 import { certificate, git, gitBackend, serveHttps } from "./testing/https-git.ts";
 import { scratchPostgres, TEST_POSTGRES_URL } from "./testing/postgres.ts";
-import { startSchool, timeout, type Started } from "./testing/processes.ts";
+import { NotStarted, startSchool, timeout, type Started } from "./testing/processes.ts";
 
 const HOST = "course.test";
 const root = mkdtempSync(join(tmpdir(), "school-install-route-"));
@@ -179,6 +179,26 @@ describe("POST /api/installs (PGlite)", () => {
     const none = await launch("none", { SCHOOL_COURSE_STORE: "" });
     const res = await post(none, { preview: "44444444-4444-4444-8444-444444444444", name: "never" });
     expect({ status: res.status, body: await res.json() }).toEqual({ status: 503, body: { status: "unavailable", error: expect.stringContaining("SCHOOL_COURSE_STORE") } });
+  }, timeout(1));
+});
+
+// Oracle: the round-3 review of flyingrobots/school#362: a store other users can write is refused at
+// start, as a bad configuration is, before any sweep deletes through it.
+describe("a course store School does not hold alone", () => {
+  test("INSTALL-ROUTE-11: a store every user can write stops School at start (exit 2), naming the store, and nothing in it is swept", async () => {
+    const dir = join(root, "open-store");
+    const store = join(dir, "store");
+    mkdirSync(join(store, "courses", "stray"), { recursive: true });
+    chmodSync(store, 0o777);
+    let failure: NotStarted | null = null;
+    try {
+      await launch("open-store");
+    } catch (e) {
+      if (!(e instanceof NotStarted)) throw e;
+      failure = e;
+    }
+    chmodSync(store, 0o755);
+    expect({ exit: failure?.exitCode, names: failure?.stderr.includes(store), swept: !existsSync(join(store, "courses", "stray")) }).toEqual({ exit: 2, names: true, swept: false });
   }, timeout(1));
 });
 

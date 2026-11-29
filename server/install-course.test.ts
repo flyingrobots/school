@@ -19,7 +19,7 @@ import type { LearningRecord } from "./core/ports.ts";
 import { configuredCourses, contentDigest, courseRegistry, installFolder } from "./course-registry.ts";
 import { migrate } from "./db/migrate.ts";
 import type { Network } from "./fetch-commit.ts";
-import { courseInstaller, installPreviewed, installStatus, sweepCourses, type InstallAnswer, type InstallReason, type InstallSources } from "./install-course.ts";
+import { courseInstaller, installPreviewed, installStatus, storeProblem, sweepCourses, type InstallAnswer, type InstallReason, type InstallSources } from "./install-course.ts";
 import { PREVIEW_TTL_MS, previewInstall, type PreviewSources, type Previews } from "./install-preview.ts";
 import { certificate, git, gitBackend, serveHttps } from "./testing/https-git.ts";
 
@@ -551,5 +551,67 @@ describe("installStatus: the HTTP status of each answer", () => {
   ];
   test.each(cases)("INSTALL-37: %s answers %i", (_name, answer, status) => {
     expect(installStatus(answer)).toBe(status);
+  });
+});
+
+// Oracle: the round-3 review of flyingrobots/school#362 (Holmes H-F-1 and H-F-2, Moriarty M-F-1 and
+// M-F-2). Every path step of an install and of the sweeps (a move, a delete, the read-only walk) is a
+// path a process that can write the store can swap for a symlink between School's check and its use.
+// So the store is School's alone: it, its staging/ and its courses/ are real folders of School's own
+// user that no other user can write, under folders no other user can rename or replace. Then the
+// only processes that can make a swap already have every power School has.
+describe("storeProblem: the course store is School's alone", () => {
+  const uid = process.getuid!();
+  /** A store as School makes one (mode 0755), with staging/ and courses/, under `parent`. */
+  function storeUnder(parent: string): string {
+    mkdirSync(parent, { recursive: true });
+    const store = join(parent, "store");
+    mkdirSync(join(store, "staging"), { recursive: true, mode: 0o755 });
+    mkdirSync(join(store, "courses"), { mode: 0o755 });
+    chmodSync(store, 0o755);
+    return store;
+  }
+  const fresh = () => mkdtempSync(join(root, "own-"));
+
+  test("INSTALL-38: a store School made, under folders only its user or root can change, has no problem", () => {
+    expect(storeProblem(storeUnder(fresh()), uid)).toBeNull();
+  });
+  test("INSTALL-38: a store not made yet, under such folders, has no problem", () => {
+    expect(storeProblem(join(fresh(), "not-yet", "store"), uid)).toBeNull();
+  });
+  test.each([
+    ["the store, writable by every user", (s: string) => chmodSync(s, 0o777), "store"],
+    ["the store, writable by its group", (s: string) => chmodSync(s, 0o775), "store"],
+    ["staging/, writable by every user", (s: string) => chmodSync(join(s, "staging"), 0o777), "staging"],
+    ["courses/, writable by its group", (s: string) => chmodSync(join(s, "courses"), 0o775), "courses"],
+  ])("INSTALL-39: %s, is a problem that names it", (_what, spoil, names) => {
+    const store = storeUnder(fresh());
+    spoil(store);
+    expect(storeProblem(store, uid)).toContain(names === "store" ? store : join(store, names));
+  });
+  test.each([["staging"], ["courses"]])("INSTALL-39: %s/ that is a symlink is a problem that names it", (name) => {
+    const store = storeUnder(fresh());
+    const elsewhere = fresh();
+    rmSync(join(store, name), { recursive: true, force: true });
+    symlinkSync(elsewhere, join(store, name));
+    expect(storeProblem(store, uid)).toContain(join(store, name));
+  });
+  test("INSTALL-39: a store owned by another user is a problem", () => {
+    const store = storeUnder(fresh());
+    expect(storeProblem(store, uid + 1)).toContain("user");
+  });
+  test("INSTALL-40: a folder above the store that every user can write is a problem that names it", () => {
+    const open = join(fresh(), "open");
+    const store = storeUnder(open);
+    chmodSync(open, 0o777);
+    expect(storeProblem(store, uid)).toContain(open);
+    chmodSync(open, 0o755);
+  });
+  test("INSTALL-40: a folder above the store that every user can write but with the sticky bit, as /tmp, has no problem", () => {
+    const sticky = join(fresh(), "sticky");
+    const store = storeUnder(sticky);
+    chmodSync(sticky, 0o1777);
+    expect(storeProblem(store, uid)).toBeNull();
+    chmodSync(sticky, 0o755);
   });
 });
