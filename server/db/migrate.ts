@@ -46,7 +46,7 @@ BEGIN
       NULL;
     END;
   END IF;
-  -- NOLOGIN here; a deployment grants it LOGIN and a password (docs/working-notes.md).
+  -- school_app is NOLOGIN here; the migrate job grants it LOGIN and a password (docs/working-notes.md).
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'school_app') THEN
     BEGIN
       CREATE ROLE school_app NOLOGIN;

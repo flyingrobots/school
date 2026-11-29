@@ -22,7 +22,7 @@ Nothing here is stable. There are no releases.
 
 [Bun](https://bun.com) runs the TypeScript directly, with no build step (ADR 2). Install the server's packages once with `bun install` in `server/`.
 
-On a Postgres server, run the migrate job first, with the owner's (superuser's) URL and the
+On a Postgres server, run the migrate job first, with the superuser's URL and the
 password `school_app` is to log in with; then start the server with `school_app`'s URL, never the
 superuser's (illustrative values):
 
@@ -43,7 +43,7 @@ SCHOOL_MOUNTS="papers=/path/to/source-material" \
 | `SCHOOL_COURSE` | The course to serve. Omit it and the index says so rather than crashing. |
 | `SCHOOL_STATE` | Your private state: `settings.json`. Must not be inside the course; the server refuses to start if it is. If an old SQLite `progress.db` here still holds answers, explanations or views, the server refuses to start rather than leave them behind; nothing migrates from SQLite. |
 | `SCHOOL_DATABASE_URL` | Where your answers and progress go: `school_app`'s URL on a Postgres server, or `pglite:<dir>` for development. Required; see below. The server refuses the superuser, the owner, and a `school_app` login with any of the extra privileges the login check lists (docs/topics/architecture/README.md, "The login check"). Never grant `school_app` anything by hand. |
-| `SCHOOL_MIGRATE_URL`, `SCHOOL_APP_PASSWORD` | For `bun server/migrate.ts` only: the owner's (superuser's) URL, and the password it gives `school_app`. The server never needs either. |
+| `SCHOOL_MIGRATE_URL`, `SCHOOL_APP_PASSWORD` | For `bun server/migrate.ts` only: the superuser's URL, and the password it gives `school_app`. The server never needs either. |
 | `SCHOOL_MOUNTS` | `name=path` pairs, served read-only at `/name/...`, for source material a course cites. |
 | `HOST`, `PORT` | Default `127.0.0.1:4747`. |
 | `SCHOOL_ALLOWED_HOSTS` | Comma-separated host names School answers to, besides `127.0.0.1`, `localhost`, `::1` and `HOST`: set it to your tailnet name, such as `school.example.ts.net`. Names only, no port or wildcard. Any other `Host` header gets a 403, which is what stops a DNS-rebinding page from reaching School. |
