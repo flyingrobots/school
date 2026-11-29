@@ -371,11 +371,12 @@ export async function askRoute(deps: AskDeps, body: unknown): Promise<Response> 
   // The question and its ai-help exposure, in the record before any model is asked (RFC 6 §5.1).
   const asked = await deps.school.ask(q);
   if (asked.status === "duplicate") {
-    // A question stored with no reply (a failure between storing it and its reply) is not asked again under its id.
+    // A question stored with no reply yet (its answer still streaming, or a failure between storing it
+    // and its reply) is not asked again under its id.
     const answered = turns.find((x) => x.questionId === q.questionId)?.reply !== null && here >= 0;
     return json({ status: "duplicate", error: answered
       ? "This question is already in the record; its answer is with the lesson's conversations."
-      : "This question is already in the record with no answer stored, so it isn't asked again. Would you like to ask it again as a new question?" }, 409);
+      : "This question is already in the record and no answer is stored for it yet, so it isn't asked again. Its answer may still be on its way: would you like to look at the lesson's conversations again in a moment?" }, 409);
   }
   if (asked.status === "conflict") return json({ status: "conflict", error: "This question's id already names another question." }, 409);
   if (asked.status === "rejected") {

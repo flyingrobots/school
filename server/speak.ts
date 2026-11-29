@@ -13,6 +13,7 @@ import type { BridgeClientConfig } from "./grade.ts";
 export function htmlText(html: string): string {
   const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–", hellip: "…", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“" };
   return html
+    .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<(script|style|svg|template|math)\b[\s\S]*?<\/\1\s*>/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/?(p|div|li|ul|ol|h[1-6]|blockquote|section|figure|figcaption|table|tr|pre|dl|dt|dd)\b[^>]*>/gi, "\n\n")
