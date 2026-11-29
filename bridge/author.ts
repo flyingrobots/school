@@ -34,7 +34,7 @@ import { dirname, join } from "node:path";
 import { DEFAULT_LIMITS, folded, type Limits } from "../server/extract-tree.ts";
 import { folderManifest, manifestDigest } from "../server/skill.ts";
 import { readLines } from "./ask.ts";
-import { answerText, claudeStreamLine, sweepGroup, usageOf, type Agent, type AuthorConfig, type Usage } from "./run.ts";
+import { answerText, claudeStreamLine, PIPE_GRACE_MS, sweepGroup, usageOf, type Agent, type AuthorConfig, type Usage } from "./run.ts";
 import { expand, usesPlaceholder } from "./template.ts";
 
 export type { AuthorConfig } from "./run.ts";
@@ -60,7 +60,6 @@ export type AuthorEvents = { step(s: AuthorStep): void; heartbeat?(): void };
 
 // The stream repeats every Write's content in its tool use, so the cap is well above a draft's 64 MiB.
 const MAX_OUTPUT = 160 * 1024 * 1024;
-const PIPE_GRACE_MS = 500;
 const GONE = "the caller went away";
 const RETURNED_FILES = ["OBJECTIVES.md", "RESOURCES.md", "course.json"];
 const RETURNED_FOLDERS = ["lessons", "reference"];
