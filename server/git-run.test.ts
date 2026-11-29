@@ -185,6 +185,13 @@ describe("the flags", () => {
     }
   });
 
+  // A non-`!` alias may begin with `-c key=value`, which git applies after the three; a `!` alias runs a shell.
+  test("an alias in the configuration is refused, whatever its case", () => {
+    for (const c of ["alias.zz=-c core.hooksPath=/hostile config --get core.hooksPath", "ALIAS.zz=!touch /hostile", "Alias.Status=-c core.fsmonitor=x status"]) {
+      expect(() => gitArguments({ config: [c] }, ["zz"])).toThrow(GitRunError);
+    }
+  });
+
   test("arguments must start with git's command: a -c, --config-env or other option before it is refused", () => {
     for (const args of [["-c", "core.hooksPath=/hostile", "status"], ["--config-env=core.hooksPath=PATH", "status"], ["--exec-path=/hostile", "status"], [], [""]]) {
       expect(() => gitArguments({}, args)).toThrow(GitRunError);
