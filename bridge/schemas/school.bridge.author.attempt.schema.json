@@ -66,7 +66,7 @@
         "string",
         "null"
       ],
-      "description": "Why the attempt failed, or for a refused draft the refusal's reason alone (as `refusal` in bridge.author.end); null when it succeeded. Never a path."
+      "description": "Why the attempt failed, or for a refused draft the refusal's reason alone (as `refusal` in bridge.author.end); null when it succeeded. Never a path the agent chose or a draft file's name; a configured program's own path can appear, as in `could not start <program> (ENOENT)`."
     },
     "steps": {
       "type": "integer",
