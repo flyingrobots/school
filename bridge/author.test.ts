@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuthorInputError, entries, runAuthor, type AuthorStep, type CourseFile } from "./author.ts";
-import { loadConfig, type AuthorConfig } from "./run.ts";
+import { loadConfig, sweeps, type AuthorConfig } from "./run.ts";
 import { DEFAULT_LIMITS } from "../server/extract-tree.ts";
 import { guideManifest, manifestDigest } from "../server/skill.ts";
 import { fakeAgent, plainAgent, USAGE, type Step } from "./testing/fake-agent.ts";
@@ -408,6 +408,21 @@ test("anything the agent left running when it exited is killed before its folder
   // An absence can only be watched for a while: three times as long as the child sleeps.
   await Bun.sleep(3000);
   expect(reached("survived")).toBe(false);
+});
+
+// flyingrobots/school#285 and #348: a draft's kill is a grading's and a question's: one bounded
+// sweep of the agent's group (`sweepGroup`), and none once the pipes have closed, when the group may
+// be empty and its number reused.
+test("an author agent's timeout starts one sweep of its group; a hang-up after its pipes closed starts none", async () => {
+  let before = sweeps.started;
+  const hangs = await runAuthor(author([{ name: "hangs", steps: [{ hang: true }], timeout_seconds: 1 }]), job(), { step: () => {} });
+  expect([hangs.attempts[0]?.error, sweeps.started - before]).toEqual(["timed out after 1 s", 1]);
+  const quiet = plainAgent(dir, "quiet", `exec >&- 2>&-; sleep 3`);
+  const caller = new AbortController();
+  setTimeout(() => caller.abort(), 1000);
+  before = sweeps.started;
+  const r = await runAuthor(author([{ name: "quiet", command: `${quiet} {prompt}`, output: "text" }]), job({ signal: caller.signal }), { step: () => {} });
+  expect([r.status, sweeps.started - before]).toEqual(["failed", 0]);
 });
 
 test("the author list is optional, its own timeout defaults to 900 s, and it is checked like the grading list", () => {
