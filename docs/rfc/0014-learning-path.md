@@ -32,7 +32,7 @@ The architecture in one line: **the curriculum is the graph, the lesson is a vie
 
 _Table 0.1. What this RFC proposes and what is decided. The last row replaces RFC 2 step 3, which RFC 2 now says._
 
-The work is nine tasks in [§7](#7-order-of-work), ordered by what each needs and by nothing else ([ADR 10](../adr/0010-no-evidence-gates.md)). In short: the author writes concepts and what each needs, the learner says where they are going, and School walks them there in the order their record says they are ready for.
+The work is ten tasks in [§7](#7-order-of-work), ordered by what each needs and by nothing else ([ADR 10](../adr/0010-no-evidence-gates.md)). In short: the author writes concepts and what each needs, the learner says where they are going, and School walks them there in the order their record says they are ready for.
 
 ## Contents
 
