@@ -2,9 +2,9 @@
 title: "RFC 12: Adapting to the learner"
 author: "Claude (Opus 5.5), agent-written at the maintainer's request. Not yet reviewed by a human."
 created: 2026-11-27
-updated: 2026-11-27
-version: 0.3.0
-status: "Proposed, draft 3; approved by an external review on three edits, which v0.3.0 makes; decisions 1-7 made by the maintainer 2026-11-27, open questions listed. Extends RFC 5 (mastery) and RFC 11 v0.3.0 (the teacher). Builds on flyingrobots/school at commit 502304a. v0.2.0 applies round 1 of an external review of 2026-11-27, which did not approve v0.1.0; v0.3.0 makes the three edits round 2 approved it on."
+updated: 2026-11-29
+version: 0.3.1
+status: "Proposed, draft 3; approved by an external review on three edits, which v0.3.0 makes; decisions 1-7 made by the maintainer 2026-11-27, open questions listed. Extends RFC 5 (mastery) and RFC 11 v0.3.0 (the teacher). Builds on flyingrobots/school at commit 502304a. v0.2.0 applies round 1 of an external review of 2026-11-27, which did not approve v0.1.0; v0.3.0 makes the three edits round 2 approved it on. v0.3.1 removes the wait on learner gates, which ADR 10 superseded."
 ---
 
 # RFC 12: Adapting to the learner
@@ -23,7 +23,7 @@ RFC 11 gives every lesson a teacher who can see the whole course and the learner
 | 4. Variants come from the course author, or from RFC 11's teacher as checked proposed changes, each linked to its original quiz | Author variants checked by `checkCourse`; teacher variants through RFC 11's `propose_lesson_change` with a level and the quiz they vary (§5.5) |
 | 5. Each answer records its level; "holding" becomes "holding at a level"; the learner sees the level in words, never a score, and can ask for harder or easier | A migration that stores each answer's idea and level, a measure per idea and quiz level beside RFC 5's per-quiz one, explanation levels described from gradings outside the measure, and aid that covers every block of an idea (§5.6, §5.7) |
 | 6. Observations use only signals School already records, judge styles and levels by delayed mastery, and start with simple rules, notes and the learner's choice before any model | A table of the six signals, a warning about sample size, and suggestions written by rules whose reasons are stored and shown (§5.8) |
-| 7. Staging: first the learner chooses, with course defaults; then mastery suggests the level and notes suggest the style; then evidence-backed suggestions once learner gates #52 and #223 exist | The order of work in three stages, the third blocked on flyingrobots/school#52 and flyingrobots/school#223 (§7) |
+| 7. Staging: first the learner chooses, with course defaults; then mastery suggests the level and notes suggest the style; then evidence-backed suggestions once learner gates #52 and #223 exist | The order of work in three stages (§7). Amended by [ADR 10](../adr/0010-no-evidence-gates.md): the third no longer waits on flyingrobots/school#52 and flyingrobots/school#223 |
 
 _Table 0.1. The maintainer's decisions and what this RFC builds for each. Rows 3 and 5 change what the record means, so they get the most space._
 
@@ -99,7 +99,7 @@ The measure, its four states, the pitch read from them, the teacher and its note
 | Study days and encounters | A study day is a day with an answer or an explanation (`0008_study_days.sql`); every lesson opened is an encounter | Two of the signals in §5.8 |
 | The teacher | RFC 11: a chat from any lesson with tools, notes, disclosures and learner versions (flyingrobots/school#385 to #400, open) | The place a style is used and a variant is proposed |
 | Proposed changes | RFC 11 §5.9: `propose_lesson_change`, quiz-id rules deriving `<original>~<hash>`, the learner's own version (flyingrobots/school#395, #396) | Teacher variants with a level |
-| Learner gates | flyingrobots/school#52 (one delayed review answered for real) and flyingrobots/school#223 (one faded review answered for real), both open | The evidence stage 3 waits for |
+| Learner gates | flyingrobots/school#52 (one delayed review answered for real) and flyingrobots/school#223 (one faded review answered for real), both open | Records that delayed and faded review have been used for real. Nothing waits on them ([ADR 10](../adr/0010-no-evidence-gates.md)) |
 
 _Table 3.1. What adapting reuses and what it adds. The measure and the teacher exist or are decided; levels, variants, styles and suggestions do not._
 
@@ -358,7 +358,7 @@ _Table 5.10. The six signals and what each can suggest. None is new; each is alr
 **Judged by delayed mastery.** A style or a level is judged by how the ideas taught that way are holding at their next delayed review, not by how the conversation felt or how many answers came out right that day. An answer right after help is aided by C2, so a style cannot look good by giving answers away.
 
 > [!WARNING]
-> One learner gives a tiny sample. A week of study is a few dozen first tries across many ideas, styles and levels, and any difference between two styles will mostly be noise. So stages 1 and 2 use fixed rules, the teacher's notes and the learner's own choice. Stage 3's evidence-backed suggestions wait until the learner gates flyingrobots/school#52 and flyingrobots/school#223 show delayed reviews answered for real, and even then report counts in words ("Ideas you talked through in the Storyteller style were holding at their next review 5 times out of 6"), never a model's estimate.
+> One learner gives a tiny sample. A week of study is a few dozen first tries across many ideas, styles and levels, and any difference between two styles will mostly be noise. So stages 1 and 2 use fixed rules, the teacher's notes and the learner's own choice. Stage 3's evidence-backed suggestions are built once tasks 10 and 11 are done ([ADR 10](../adr/0010-no-evidence-gates.md)). They make no suggestion until the record holds enough delayed reviews to count, and then report counts in words ("Ideas you talked through in the Storyteller style were holding at their next review 5 times out of 6"), never a model's estimate.
 
 In short: six signals already in the record, judged by what is still holding later, and no model until the record has something to say.
 
@@ -472,10 +472,10 @@ Each row is one task issue with one observable outcome, mergeable on its own. No
 | 12 | 2 | **What School has noticed, on the course page.** Every inference in words with its evidence and **Set aside** | 9 | A browser test shows a level and a style suggestion with their reasons, light and dark; set aside moves one under **Set aside** |
 | 13 | 2 | **Feynman sends the learner to the explain block.** The Feynman text invites the lesson's explain block on the idea; the panel links to it | 6 | A test: a Feynman turn on an idea with an explain block offers it; the explanation is saved and graded through the existing path |
 | 14 | 2 | **The teacher proposes a variant at a level.** `level` and `variantOf` through `propose_lesson_change` | 1, flyingrobots/school#395 | Tests: a proposed recall variant gets a derived id and `variantOf`; its answers never move mastery |
-| 15 | 3 | **Evidence-backed suggestions.** Counts of delayed mastery by style and level, in words, behind the stage-2 rules | 10, 11, flyingrobots/school#52, flyingrobots/school#223 | With both learner gates closed: a fixture record yields a suggestion citing the counts it read; with fewer than 6 delayed reviews per style none is made |
+| 15 | 3 | **Evidence-backed suggestions.** Counts of delayed mastery by style and level, in words, behind the stage-2 rules | 10, 11 | A fixture record yields a suggestion citing the counts it read; with fewer than 6 delayed reviews per style none is made |
 | 16 | 1 | **Aid covers every block of an idea.** The disclosures-across-an-idea migration (Table 5.14) | 3, flyingrobots/school#386, RFC 13 task 2 | Contract cases: a disclosure of the Recognise quiz makes the next first try of its Recall variant aided; each expanded disclosure is used up by its own block's next episode; R4's, R5's, the `teacher_*` reads' and `guide-shown` disclosures expand the same way; a test asserts no function but `write_disclosure` inserts into `teacher_disclosures`; a course with no levels records exactly RFC 11's rows; the R2 differential still holds |
 
-_Table 7.1. The build, as task issues. Task 1 can start at once; tasks 3 to 5 and 16 follow it; task 8 completes stage 1; stage 2 follows; task 15 waits for the learner gates. Task 16 is listed last because it was added in draft 2; it belongs to stage 1._
+_Table 7.1. The build, as task issues. Task 1 can start at once; tasks 3 to 5 and 16 follow it; task 8 completes stage 1; stage 2 follows; task 15 follows tasks 10 and 11. Task 16 is listed last because it was added in draft 2; it belongs to stage 1._
 
 > **Amended 2026-11-28 by [ADR 10](../adr/0010-no-evidence-gates.md):** task 15 no longer waits for flyingrobots/school#52 and #223. It is built when tasks 10 and 11 are done, and makes no suggestion until the record holds enough delayed mastery to count; its acceptance case uses a fixture record, as it already does.
 
@@ -517,7 +517,7 @@ The risk this RFC treats as worst is a level that rises on help, which is why ai
 
 ## 10. Open questions
 
-Decisions 1 to 7 are the maintainer's. These questions remain, each with a recommendation that holds until the maintainer decides or real use settles it.
+Decisions 1 to 7 are the maintainer's. These questions remain, each with a recommendation that holds until the maintainer decides it. No question waits for a period of study ([ADR 10](../adr/0010-no-evidence-gates.md)).
 
 | # | Question | Recommendation |
 | --- | --- | --- |
@@ -527,16 +527,16 @@ Decisions 1 to 7 are the maintainer's. These questions remain, each with a recom
 | Q4 | How tolerant is recall matching? | Exact after folding case and spaces at first. A later task could accept an edit distance of one for answers of eight letters or more |
 | Q5 | Should a Socratic turn that never states an answer avoid R2's disclosures? | No. The record cannot tell a hinting question from a neutral one, and a model judging that about itself was rejected in RFC 6 §4.1 |
 | Q6 | Do RFC 13's homeroom and its walkthrough use the same style choice? | Yes: the learner's style is per course for the lesson teacher and per conversation in homeroom; RFC 13 job 9 reads it |
-| Q7 | Is 80 to 85% the right target, and is 20 answers the right window? | Keep both until stage 3 has data; both are constants in one migration |
+| Q7 | Is 80 to 85% the right target, and is 20 answers the right window? | Keep both as defaults. Both are constants in one migration, so either can change when the maintainer decides, on whatever evidence exists then |
 | Q8 | Should the learner's chosen level be the same across lessons for one idea reused by `ref`? | Yes: the level belongs to the idea, which a `ref` reuses |
 | Q9 | Should explanation gradings count toward "holding" at levels 3 and 4? | Not unless the maintainer amends RFC 5 C5, which keeps model grading out of the measure. Until then, the explain levels are described from gradings in words and only prompt suggestions (§5.6). If C5 is amended, the amendment belongs in RFC 5 and in Table 0.1 here |
 
-_Table 10.1. Open questions and recommendations. Q1, Q2 and Q9 are the maintainer's choices; Q4 and Q7 can wait for real use._
+_Table 10.1. Open questions and recommendations. Q1, Q2 and Q9 are design choices; Q4 and Q7 are tuning, decided whenever the maintainer chooses._
 
-In short: the author bounds the styles, produced answers cover lower levels, gradings stay out of the measure unless RFC 5 changes, and the numbers wait for evidence.
+In short: the author bounds the styles, produced answers cover lower levels, gradings stay out of the measure unless RFC 5 changes, and the numbers start as defaults.
 
 ## 11. Decision
 
 The maintainer decided the seven points of Table 0.1 on 2026-11-27. Round 2 of the review approved this RFC once three edits were made, which v0.3.0 makes: every disclosure goes through one expanding writer (§5.7, task 16 now after RFC 13 task 2), the explain-level suggestion needs an unaided explanation (Table 5.5), and C12 says what the query check cannot catch. Draft 2 (v0.2.0) answered round 1: gradings stay outside the measure (C11), aid covers every block of an idea (§5.7), the level served is the learner's newest choice with rules only suggesting (§5.4), the coverage rule separates production from recognition (Table 5.7), and typed answers join RFC 11's query check and never-logged list (C12). The rest of this RFC is Proposed, and the questions in §10 are Open. The tasks of §7 are drafted as issue specifications and not yet filed; this section will list their issue numbers once they are.
 
-In short: how the teacher teaches and how hard it asks are decided in shape; the details, and the evidence for stage 3, are still to settle.
+In short: how the teacher teaches and how hard it asks are decided in shape; the details are still to settle.
