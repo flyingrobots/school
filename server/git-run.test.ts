@@ -112,6 +112,14 @@ const environment = (home: string, ceiling: string) => ({
   HOME: home, LC_ALL: "C", PATH: process.env.PATH ?? "/usr/bin:/bin",
 });
 const BASE_FLAGS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false"];
+// Fetching's own configuration, after the three: https only, objects checked, no submodules,
+// credentials, redirects or proxy, and no background maintenance. A URL
+// naming an address, as here, needs no `http.curloptResolve` pin.
+const FETCH_FLAGS = [
+  "protocol.allow=never", "protocol.https.allow=always", "transfer.fsckObjects=true", "fetch.fsckObjects=true",
+  "fetch.recurseSubmodules=false", "credential.helper=", "core.askPass=", "http.followRedirects=false", "http.proxy=",
+  "http.sslVerify=true", "gc.auto=0", "maintenance.auto=false",
+].flatMap((c) => ["-c", c]);
 
 describe("the environment", () => {
   test("is exactly the pinned set, and nothing from the parent", async () => {
@@ -166,6 +174,29 @@ describe("the flags", () => {
     const f = fakeGit();
     const e = await runGit(spec(f.bin, { config: ["core.hooksPath=/hostile"] }), ["status"]).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(GitRunError);
+    expect(f.calls()).toEqual([]);
+  });
+
+  // git reads an included file's configuration where the include stands, and a `-c` or
+  // `--config-env` among the arguments comes after the three, so either would win over them.
+  test("an include in the configuration is refused, whatever its case or condition", () => {
+    for (const c of ["include.path=/hostile", "INCLUDE.PATH=/hostile", "includeIf.gitdir:/.path=/hostile", "includeif.onbranch:main.path=/hostile"]) {
+      expect(() => gitArguments({ config: [c] }, ["status"])).toThrow(GitRunError);
+    }
+  });
+
+  test("arguments must start with git's command: a -c, --config-env or other option before it is refused", () => {
+    for (const args of [["-c", "core.hooksPath=/hostile", "status"], ["--config-env=core.hooksPath=PATH", "status"], ["--exec-path=/hostile", "status"], [], [""]]) {
+      expect(() => gitArguments({}, args)).toThrow(GitRunError);
+    }
+    expect(gitArguments({}, ["status", "-c", "x"])).toEqual([...BASE_FLAGS, "status", "-c", "x"]);
+  });
+
+  test("a refused argument never starts git", async () => {
+    const f = fakeGit();
+    const e = await runGit(spec(f.bin), ["-c", "core.hooksPath=/hostile", "status"]).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(GitRunError);
+    expect((e as GitRunError).kind).toBe("refused-config");
     expect(f.calls()).toEqual([]);
   });
 
@@ -276,6 +307,10 @@ describe("both callers use it", () => {
       expect(call.args).toContain("--git-dir");
       expect(call.args[call.args.indexOf("--git-dir") + 1]).toBe(join(staging, "repo.git"));
     }
+    // Every flag before the command, exactly: the three, then fetching's own, then --git-dir.
+    const before = (call: Call) => call.args.slice(0, call.args.findIndex((a) => ["init", "fetch", "cat-file", "update-ref", "ls-remote"].includes(a)));
+    expect(before(calls[0] as Call)).toEqual([...BASE_FLAGS, ...FETCH_FLAGS]);
+    for (const call of calls.slice(1)) expect(before(call)).toEqual([...BASE_FLAGS, ...FETCH_FLAGS, "--git-dir", join(staging, "repo.git")]);
   }, 30_000);
 
   test("neither module builds its own environment or spawns git", () => {
