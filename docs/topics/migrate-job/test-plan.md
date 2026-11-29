@@ -70,9 +70,10 @@ fails the case.
 Every migrate job, one that applies nothing included, forces `school_owner` back to a `NOLOGIN`
 role without `SUPERUSER`, `CREATEROLE`, `CREATEDB`, `REPLICATION` or `BYPASSRLS`, beside its update
 of `school_app` (flyingrobots/school#359); it prints nothing new. The cases are in
-`server/adapters/migrate-owner.test.ts`, on real Postgres. Each runs the job (`migrateRecord`) with
-its optional `owner` set to a role name of the test's own, which it drops, because `school_owner` is
-shared by every test on the server.
+`server/adapters/migrate-owner.test.ts`, on real Postgres. MJ-O1 to MJ-O5 run the job
+(`migrateRecord`) with its optional `owner` set to a role name of the test's own, which it drops,
+because `school_owner` is shared by every test on the server. MJ-O6 alone uses the real
+`school_owner`, so that a change to the default is seen.
 
 | ID | Case | Oracle | Status | Test |
 | --- | --- | --- | --- | --- |
@@ -81,3 +82,4 @@ shared by every test on the server.
 | MJ-O3 | Each attribute alone | An owner made with only `SUPERUSER`, `LOGIN`, `CREATEROLE`, `CREATEDB`, `REPLICATION` or `BYPASSRLS` has none of the six after a job | implemented | `an owner that already exists with %s alone has it no longer once a job ends` |
 | MJ-O4 | A correct owner is left alone | Its attributes and its `pg_authid` row's `xmin` are unchanged, so the row was not rewritten (watched failing with the attribute condition removed) | implemented | `an owner that already exists with the right attributes is left as it was: its catalog row is not rewritten` |
 | MJ-O5 | No such role | The job succeeds and creates no role of that name | implemented | `with no such owner, the job's check does not fail and creates nothing` |
+| MJ-O6 | The default owner | With no `owner` argument, a job on a migrated database whose real `school_owner` was given all six attributes applies nothing and leaves it with none; the test restores `school_owner` to `NOLOGIN` and none of the six afterwards | implemented | `with no owner argument, the job corrects the real school_owner` |
