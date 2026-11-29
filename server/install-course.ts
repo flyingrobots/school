@@ -30,7 +30,8 @@
 // `courses/` is never served before it is recorded; a crash between the move and the record leaves
 // a folder no row names, which `sweepCourses` deletes at the next start.
 //
-// Who can change the store: only School's own user or root, which `openStore` checks at start
+// Who can change the store: only School's own user or root, which `openStore` checks at start, on
+// every folder and symlink of the store's path, before School takes the store's real path for good
 // (Node has no renameat or unlinkat, so a parent swapped for a symlink between a check and a step
 // would be followed; a process that could make the swap could have School move or delete folders
 // outside the store). The checks below narrow mistakes; they are not a lock: a
@@ -46,7 +47,7 @@
 // `courseInstaller` runs one install at a time, so two installs of one preview, or of one name, do
 // not race between the name check and the record: the second sees what the first did. One School
 // process writes one store; the record's own answer covers anything else.
-import { closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { checkCourse } from "./check-course.ts";
@@ -280,6 +281,9 @@ export function courseInstaller(sources: InstallSources): (body: unknown) => Pro
 export function storeProblem(store: string, uid: number | undefined = process.getuid?.()): string | null {
   if (uid === undefined) return null;
   try {
+    const walked = walkStore(store, uid);
+    if ("problem" in walked) return walked.problem;
+    const real = walked.real;
     const own = (p: string, what: string): string | null => {
       const s = lstatSync(p, { throwIfNoEntry: false });
       if (s === undefined) return null; // openStore makes it, as School's user
@@ -289,54 +293,77 @@ export function storeProblem(store: string, uid: number | undefined = process.ge
       if (writable(s.mode)) return `${what} (${p}) can be written by users other than School's`;
       return null;
     };
-    return own(store, "the course store") ?? own(join(store, "staging"), "the course store's staging/") ?? own(join(store, "courses"), "the course store's courses/") ?? aboveProblem(store, uid);
+    return own(real, "the course store") ?? own(join(real, "staging"), "the course store's staging/") ?? own(join(real, "courses"), "the course store's courses/");
   } catch (e) {
     return `School cannot check the course store (${store}): ${e instanceof Error ? e.message : String(e)}`;
   }
 }
 
 const writable = (mode: number) => (mode & 0o022) !== 0;
+const sticky = (mode: number) => (mode & 0o1000) !== 0;
 
 /**
- * Whether every folder above `store` is safe: School's user's or root's, and not writable by others
- * unless it has the sticky bit. Each folder is checked on the path as written, so a symlink is judged
- * by the folder that keeps it (whoever can write that folder can point it elsewhere), and again on
- * the real path the symlinks lead to.
+ * Follows `store` from `/` one name at a time, as the kernel would, and judges each folder it passes
+ * through and each symlink it follows: a folder must be School's user's or root's and not writable by
+ * other users unless it has the sticky bit; a symlink in a sticky folder must be School's user's or
+ * root's, since its owner could replace it. So every hop, however many symlinks lead there, is judged
+ * by who could change it. The answer is the store's real path (its missing tail included), or a problem.
  */
-function aboveProblem(store: string, uid: number): string | null {
-  let above = resolve(dirname(store));
-  while (!existsSync(above) && dirname(above) !== above) above = dirname(above);
-  const chain = (from: string) => { const all: string[] = []; for (let a = from; ; a = dirname(a)) { all.push(a); if (dirname(a) === a) return all; } };
-  for (const a of new Set([...chain(above), ...chain(realpathSync(above))])) {
-    const s = lstatSync(a);
-    if (s.isSymbolicLink()) continue; // judged by the folder that keeps it, also in the chain
-    if (s.uid !== uid && s.uid !== 0) return `the folder ${a} above the course store belongs to user ${s.uid}, neither School's user ${uid} nor root`;
-    if (writable(s.mode) && (s.mode & 0o1000) === 0) return `the folder ${a} above the course store can be written by users other than School's, so they could replace the store`;
+function walkStore(store: string, uid: number): { real: string } | { problem: string } {
+  const judge = (d: string): string | null => {
+    const s = lstatSync(d);
+    if (s.uid !== uid && s.uid !== 0) return `the folder ${d} on the course store's path belongs to user ${s.uid}, neither School's user ${uid} nor root`;
+    if (writable(s.mode) && !sticky(s.mode)) return `the folder ${d} on the course store's path can be written by users other than School's, so they could replace what follows it`;
+    return null;
+  };
+  let cur = "/";
+  const first = judge(cur);
+  if (first !== null) return { problem: first };
+  const queue = resolve(store).split("/").filter((x) => x !== "");
+  let hops = 0;
+  while (queue.length > 0) {
+    const name = queue.shift()!;
+    if (name === ".") continue;
+    if (name === "..") { cur = dirname(cur); continue; }
+    const next = join(cur, name);
+    const s = lstatSync(next, { throwIfNoEntry: false });
+    if (s === undefined) return { real: join(cur, name, ...queue) }; // made by openStore, under a judged folder
+    if (s.isSymbolicLink()) {
+      if (sticky(lstatSync(cur).mode) && s.uid !== uid && s.uid !== 0) return { problem: `the symlink ${next} on the course store's path belongs to user ${s.uid} in a folder others can write, so they could replace it` };
+      if (++hops > 40) return { problem: `the course store's path (${store}) follows more than 40 symlinks` };
+      const target = readlinkSync(next);
+      if (target.startsWith("/")) cur = "/";
+      queue.unshift(...target.split("/").filter((x) => x !== ""));
+      continue;
+    }
+    if (!s.isDirectory()) return { problem: `${next} on the course store's path is not a folder` };
+    const problem = judge(next);
+    if (problem !== null) return { problem };
+    cur = next;
   }
-  return null;
+  return { real: cur };
 }
 
 /**
- * Makes the course store ready at start, before any sweep: the folders above it are checked, then the
- * store, its `staging/` and its `courses/` are made if missing (mode 0755, as School's user), then
- * all of it is checked (storeProblem). A problem, in words, or null; nothing is made under an unsafe folder.
+ * Makes the course store ready at start, before any sweep: its path is followed and judged
+ * (walkStore), the store, its `staging/` and its `courses/` made at its real path if missing (mode
+ * 0755, as School's user), and all of it judged again (storeProblem). The store's real path, which
+ * School then uses for everything so that no symlink on the path is followed after start, or a
+ * problem in words; nothing is made under an unsafe folder. With no POSIX users, the path as resolved.
  */
-export function openStore(store: string, uid: number | undefined = process.getuid?.()): string | null {
-  if (uid !== undefined) {
-    let first: string | null;
-    try {
-      first = aboveProblem(store, uid);
-    } catch (e) {
-      first = `School cannot check the course store (${store}): ${e instanceof Error ? e.message : String(e)}`;
-    }
-    if (first !== null) return first;
-  }
+export function openStore(store: string, uid: number | undefined = process.getuid?.()): { store: string } | { problem: string } {
+  if (uid === undefined) return { store: resolve(store) };
+  let real: string;
   try {
-    for (const p of [store, join(store, "staging"), join(store, "courses")]) mkdirSync(p, { recursive: true, mode: 0o755 });
+    const walked = walkStore(store, uid);
+    if ("problem" in walked) return walked;
+    real = walked.real;
+    for (const p of [real, join(real, "staging"), join(real, "courses")]) mkdirSync(p, { recursive: true, mode: 0o755 });
   } catch (e) {
-    return `School cannot make the course store (${store}): ${e instanceof Error ? e.message : String(e)}`;
+    return { problem: `School cannot make the course store (${store}): ${e instanceof Error ? e.message : String(e)}` };
   }
-  return storeProblem(store, uid);
+  const problem = storeProblem(real, uid);
+  return problem === null ? { store: real } : { problem };
 }
 
 /**

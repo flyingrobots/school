@@ -8,7 +8,7 @@
 // Oracle: the issue's sections 2b, 2d and 2e, and RFC 7 §4, §5.1, §5.2 and §6.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { PGlite } from "@electric-sql/pglite";
-import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { postgresRecord } from "./adapters/postgres.ts";
@@ -629,7 +629,7 @@ describe("storeProblem: the course store is School's alone", () => {
     chmodSync(open, 0o777);
     const got = [storeProblem(join(first, "link", "store"), uid), openStore(join(first, "link", "store"), uid)];
     chmodSync(open, 0o755);
-    expect(got).toEqual([expect.stringContaining(open), expect.stringContaining(open)]);
+    expect(got).toEqual([expect.stringContaining(open), { problem: expect.stringContaining(open) }]);
   });
   test("INSTALL-43: a store reached through two symlinks kept in folders only School's user can change has no problem", () => {
     const real = storeUnder(join(fresh(), "real"));
@@ -639,9 +639,10 @@ describe("storeProblem: the course store is School's alone", () => {
     symlinkSync(join(second, "link2"), join(first, "link"));
     expect(storeProblem(join(first, "link", "store"), uid)).toBeNull();
   });
-  test("INSTALL-42: openStore makes a missing store and its staging/ and courses/ as School's own, then finds no problem", () => {
-    const store = join(fresh(), "new", "store");
-    expect(openStore(store, uid)).toBeNull();
+  test("INSTALL-42: openStore makes a missing store and its staging/ and courses/ as School's own, then answers its real path", () => {
+    const parent = fresh();
+    const store = join(parent, "new", "store");
+    expect(openStore(store, uid)).toEqual({ store: join(realpathSync(parent), "new", "store") });
     for (const p of [store, join(store, "staging"), join(store, "courses")]) {
       const st = lstatSync(p);
       expect({ folder: st.isDirectory(), uid: st.uid, othersWrite: (st.mode & 0o022) !== 0 }).toEqual({ folder: true, uid, othersWrite: false });
@@ -651,7 +652,7 @@ describe("storeProblem: the course store is School's alone", () => {
     const open = join(fresh(), "open");
     mkdirSync(open);
     chmodSync(open, 0o777);
-    expect(openStore(join(open, "store"), uid)).toContain(open);
+    expect(openStore(join(open, "store"), uid)).toEqual({ problem: expect.stringContaining(open) });
     expect(existsSync(join(open, "store"))).toBe(false);
     chmodSync(open, 0o755);
   });
@@ -660,7 +661,7 @@ describe("storeProblem: the course store is School's alone", () => {
     const store = storeUnder(locked);
     chmodSync(locked, 0o000);
     const got = (() => { try { return openStore(store, uid); } finally { chmodSync(locked, 0o755); } })();
-    expect(got).toContain(locked);
+    expect(got).toEqual({ problem: expect.stringContaining(locked) });
   });
   test("INSTALL-40: a folder above the store that every user can write but with the sticky bit, as /tmp, has no problem", () => {
     const sticky = join(fresh(), "sticky");

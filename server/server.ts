@@ -128,17 +128,18 @@ const school = createSchool({ record: postgresRecord(database.sql), grader, cloc
 // never confirmed is deleted once its hour is up, by this sweep and before each new preview. What
 // the install needs to know about each preview is kept here, in this process's memory, and never
 // read from the store (server/install-preview.ts), so no preview outlives a restart.
-const STORE = config.store;
 const previews: Previews = new Map();
-// The store must be School's alone before anything in it is swept (storeProblem, server/install-course.ts),
+// The store must be School's alone before anything in it is swept (openStore, server/install-course.ts),
 // and everything School makes in it stays so: no group or other write bit, whatever umask School got.
+// From here School uses the store's real path, so no symlink on the configured path is followed again.
 process.umask(process.umask() | 0o022);
-const storeRefused = STORE === null ? null : openStore(STORE);
-if (storeRefused !== null) {
-  console.error(`school: ${storeRefused}. The course store (SCHOOL_COURSE_STORE) must be writable by School's user alone, so no other process can move what School installs; for example, chmod go-w it.`);
+const opened = config.store === null ? null : openStore(config.store);
+if (opened !== null && "problem" in opened) {
+  console.error(`school: ${opened.problem}. The course store (SCHOOL_COURSE_STORE) must be writable by School's user alone, so no other process can move what School installs; for example, chmod go-w it.`);
   await database.close();
   process.exit(2);
 }
+const STORE = opened === null ? null : opened.store;
 if (STORE !== null) {
   sweepStaging(STORE, Date.now(), previews, true);
   setInterval(() => sweepStaging(STORE, Date.now(), previews), PREVIEW_TTL_MS / 6).unref();
@@ -151,7 +152,7 @@ if (STORE !== null) {
 // record's current installs, read again from the record by every request that needs it, so an
 // install, removal or trust choice is served without a restart. A name both configured and
 // installed stops the start, like a bad configuration.
-const registry = courseRegistry({ config, configured, installed: () => school.installedCourses(), log: (line) => console.error(`school: ${line}`) });
+const registry = courseRegistry({ config: { ...config, store: STORE }, configured, installed: () => school.installedCourses(), log: (line) => console.error(`school: ${line}`) });
 let first: Registry;
 try {
   first = await registry.start();
