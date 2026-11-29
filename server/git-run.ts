@@ -14,8 +14,10 @@
 //   alone keeps an enclosing repository's configuration out; both are pinned, each by its own test.
 // - Three `-c` flags come before everything else, and the caller cannot take them away: hooks go
 //   to /dev/null, no filesystem monitor, no submodule recursion. A caller adds its own `-c` flags
-//   after them, but git lets a later `-c` win, so configuration naming any of the three keys is
-//   refused (a `GitRunError`, `refused-config`) before git starts.
+//   after them, but git lets a later `-c` win, so configuration naming any of the three keys, or
+//   including another file, and arguments that put an option before git's command, are refused (a
+//   `GitRunError`, `refused-config`) before git starts. This guards School's own callers against a
+//   mistake; neither passes anything a repository or URL chooses as a key or a leading argument.
 // - The process starts in its own process group with a time limit. Stopping it (the time limit, a
 //   refused output, a caller's `watch`) kills the whole group, so no helper outlives it.
 // - Output is capped: stdout is refused once past `maxStdout` (or handed over chunk by chunk to
@@ -32,7 +34,11 @@ export type GitSpec = {
   home: string;
   /** The folder git starts in. */
   cwd: string;
-  /** The folder above which git never looks for a repository (`GIT_CEILING_DIRECTORIES`). */
+  /**
+   * The folder above which git never looks for a repository (`GIT_CEILING_DIRECTORIES`). Make it
+   * the parent of the folder School made for this work (the staging folder, or `HOME`), so git can
+   * find nothing of School's or the host's around it.
+   */
   ceiling: string;
   /** Milliseconds the process may run. */
   ms: number;
@@ -75,12 +81,21 @@ export function gitEnvironment(spec: Pick<GitSpec, "home" | "ceiling">): Record<
 
 const ALWAYS_ON = ["core.hooksPath", "core.fsmonitor", "submodule.recurse"];
 
-/** git's arguments: the three always-on `-c` flags, the caller's, `--git-dir` when named, then `args`. */
+/**
+ * git's arguments: the three always-on `-c` flags, the caller's, `--git-dir` when named, then `args`.
+ * Anything that would win over the three is refused: configuration naming one of them, an
+ * `include.path` or `includeIf.<condition>.path` (git reads the included file where the include
+ * stands, after the three), and `args` that do not start with git's command (a `-c` or
+ * `--config-env` there comes after the three too).
+ */
 export function gitArguments(spec: Pick<GitSpec, "config" | "repository">, args: string[]): string[] {
   for (const c of spec.config ?? []) {
     const key = c.split("=")[0]?.toLowerCase() ?? "";
     if (ALWAYS_ON.some((k) => k.toLowerCase() === key)) throw new GitRunError("refused-config", `git configuration may not name ${key}`);
+    if (key.startsWith("include.") || key.startsWith("includeif.")) throw new GitRunError("refused-config", `git configuration may not include another file (${key})`);
   }
+  const command = args[0] ?? "";
+  if (command === "" || command.startsWith("-")) throw new GitRunError("refused-config", `git's arguments must start with its command, not ${JSON.stringify(command)}`);
   const config = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "submodule.recurse=false", ...(spec.config ?? [])];
   return [...config.flatMap((c) => ["-c", c]), ...(spec.repository === undefined ? [] : ["--git-dir", spec.repository]), ...args];
 }
