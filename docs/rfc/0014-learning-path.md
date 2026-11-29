@@ -3,8 +3,8 @@ title: "RFC 14: Learning Path"
 author: "Claude (Opus 5.5), agent-written at the maintainer's request. Not yet reviewed by a human."
 created: 2026-11-28
 updated: 2026-11-29
-version: 0.3.1
-status: "Partly decided, on flyingrobots/school#433. The maintainer named the idea, Learning Path, on 2026-11-28, and on the same day decided Q1 (it replaces RFC 2 step 3), Q2 (explicit opt-in) and Q3 (ranking, with weights that School, the operator, the course and the learner can set). Q4 to Q10 remain open. v0.2.0 answered three external reviews of v0.1.0 (Appendix A); v0.3.0 records the decisions, adds weighted ranking (§5.5), and removes the wait for M5's study under ADR 10. Builds on flyingrobots/school at commit 6763d1c. v0.3.1 corrects three factual slips found while writing task 0's test plan (flyingrobots/school#447): a quiz id in Listing 5.5, Table 5.11's claim about started work, and §5.5's closing summary. It also records three decisions made on 2026-11-29 by the maintainer's delegate on flyingrobots/school#450 (§11)."
+version: 0.4.0
+status: "Partly decided, on flyingrobots/school#433. The maintainer named the idea, Learning Path, on 2026-11-28, and on the same day decided Q1 (it replaces RFC 2 step 3), Q2 (explicit opt-in) and Q3 (ranking, with weights that School, the operator, the course and the learner can set). Q4 to Q10 remain open. v0.2.0 answered three external reviews of v0.1.0 (Appendix A); v0.3.0 records the decisions, adds weighted ranking (§5.5), and removes the wait for M5's study under ADR 10. Builds on flyingrobots/school at commit 6763d1c. v0.4.0 corrects three factual slips found while writing task 0's test plan (flyingrobots/school#447): a quiz id in Listing 5.5, Table 5.11's claim about started work, and §5.5's closing summary. It also records three decisions made on 2026-11-29 by the maintainer's delegate on flyingrobots/school#450 (§11)."
 ---
 
 # RFC 14: Learning Path
