@@ -1,9 +1,6 @@
 # Course format test plan
 
-The contract ledger for [a course's folder](README.md): the course title (flyingrobots/school#143), the course manifest (flyingrobots/school#209), a lesson's hook (flyingrobots/school#164), [lesson blocks](blocks.md) (flyingrobots/school#196) `school check` (flyingrobots/school#197), the `school` skill (flyingrobots/school#193), untrusted courses (flyingrobots/school#210) and extracting a course from a git commit (flyingrobots/school#235).
-Every case runs in `bun test`. The server cases call the loader and start the real School process
-on PGlite over course folders the test writes; the browser cases drive Chrome through
-playwright-core against the Vite dev server, with `/api` answered by that real server.
+The contract ledger for [a course's folder](README.md): the course title (flyingrobots/school#143), the course manifest (flyingrobots/school#209), a lesson's hook (flyingrobots/school#164), [lesson blocks](blocks.md) (flyingrobots/school#196) `school check` (flyingrobots/school#197), the `school` skill (flyingrobots/school#193), untrusted courses (flyingrobots/school#210) and extracting a course from a git commit (flyingrobots/school#235). Every case runs in `bun test`. The server cases call the loader and start the real School process on PGlite over course folders the test writes; the browser cases drive Chrome through playwright-core against the Vite dev server, with `/api` answered by that real server.
 
 ## The title (server)
 
