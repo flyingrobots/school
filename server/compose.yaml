@@ -53,7 +53,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      # The owner's URL: the superuser, which creates the roles and runs each file as school_owner.
+      # The superuser's URL: it creates the roles and runs each file as school_owner.
       # Its password is the file below, which the job puts into the URL (server/secrets.ts).
       SCHOOL_MIGRATE_URL: postgres://postgres@postgres:5432/school
       SCHOOL_MIGRATE_PASSWORD_FILE: /run/secrets/postgres_password

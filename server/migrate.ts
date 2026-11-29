@@ -1,6 +1,7 @@
-// The migrate job (flyingrobots/school#91): the one process that holds the owner's or superuser's
-// URL. It applies School's pending migrations as school_owner, makes school_app a login with its
-// own password, and exits; the server then logs in as school_app only (server/adapters/database.ts).
+// The migrate job (flyingrobots/school#91): the one process that holds the superuser's URL. It
+// applies School's pending migrations as school_owner, strips school_owner of any login or other
+// attribute it should not have (flyingrobots/school#359), makes school_app a login with its own
+// password, and exits; the server then logs in as school_app only (server/adapters/database.ts).
 // In compose it is the one-shot `migrate` service, which the server waits for
 // (service_completed_successfully).
 //
@@ -41,7 +42,7 @@ const OPTIONS = [
   { flags: ["--rename-course <from>=<to>"], description: "After the migrations, rename course <from> to <to> in the record, in one transaction that keeps every row (flyingrobots/school#174). Refused while School is connected, if the record has nothing for <from>, or if it already has <to>. Stop School and take a backup first." },
 ];
 const ENVIRONMENT = [
-  { name: "SCHOOL_MIGRATE_URL", description: "The owner's or superuser's postgres:// URL; the role must be able to create roles." },
+  { name: "SCHOOL_MIGRATE_URL", description: "The superuser's postgres:// URL: the job creates and alters both roles, and refuses school_owner and school_app." },
   { name: "SCHOOL_APP_PASSWORD", description: "The password school_app logs in with, the one in the server's SCHOOL_DATABASE_URL: at least 20 letters and digits." },
   { name: "SCHOOL_MIGRATE_PASSWORD_FILE", description: "A file holding the superuser's password, put into SCHOOL_MIGRATE_URL; how compose passes it (a compose secret). A URL that already has a password is refused." },
   { name: "SCHOOL_APP_PASSWORD_FILE", description: "A file holding SCHOOL_APP_PASSWORD; it wins over the plain variable." },
@@ -52,7 +53,7 @@ const EXIT = [
   { code: 2, meaning: "An unknown argument, or SCHOOL_MIGRATE_URL or SCHOOL_APP_PASSWORD missing or invalid. Nothing was changed." },
 ];
 const USAGE = "bun migrate.ts [--help | --schema] [--rename-course <from>=<to>] [--human]";
-const SUMMARY = "Apply School's pending migrations as school_owner, make school_app a login with SCHOOL_APP_PASSWORD, and exit.";
+const SUMMARY = "Apply School's pending migrations as school_owner, strip school_owner of any login or other attribute it should not have, make school_app a login with SCHOOL_APP_PASSWORD, and exit.";
 
 const args = process.argv.slice(2);
 const human = args.includes("--human") || args.includes("--humanize");
@@ -134,7 +135,7 @@ if (args.includes("--schema")) {
 }
 
 if (unresolved !== null) fail("settings", 2, unresolved);
-if (!/^postgres(ql)?:\/\//.test(url)) fail("settings", 2, "SCHOOL_MIGRATE_URL must be the owner's or superuser's postgres:// URL (the role must be able to create roles)");
+if (!/^postgres(ql)?:\/\//.test(url)) fail("settings", 2, "SCHOOL_MIGRATE_URL must be the superuser's postgres:// URL (the job creates and alters both roles)");
 try { new URL(url); } catch { fail("settings", 2, "SCHOOL_MIGRATE_URL is not a valid postgres:// URL"); }
 if (password === "") fail("settings", 2, "SCHOOL_APP_PASSWORD is not set: it is the password school_app logs in with, the one in the server's SCHOOL_DATABASE_URL");
 
