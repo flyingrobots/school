@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { BridgeConfigError, killAgents, loadConfig, runChain, type BridgeConfig } from "./run.ts";
 import { runAsk, type AskResult } from "./ask.ts";
-import { AuthorInputError, entries, runAuthor, type AuthorResult, type CourseFile } from "./author.ts";
+import { AuthorInputError, entries, removeWorkFolders, runAuthor, type AuthorResult, type CourseFile } from "./author.ts";
 import { keychainStore } from "../host/keychain.ts";
 import { accountFrom, resolveSecret } from "../host/secrets.ts";
 import { lineWriter, loadSchemas } from "../server/jsonl.ts";
@@ -136,6 +136,7 @@ process.on("unhandledRejection", crash);
 // question can start an agent in between (flyingrobots/school#286).
 const stop = () => {
   killAgents();
+  removeWorkFolders(); // a draft's working folder, which its attempt can no longer delete
   process.exit(0);
 };
 process.on("SIGTERM", stop);

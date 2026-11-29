@@ -34,7 +34,7 @@ import { dirname, join } from "node:path";
 import { DEFAULT_LIMITS, folded, type Limits } from "../server/extract-tree.ts";
 import { folderManifest, manifestDigest } from "../server/skill.ts";
 import { readLines } from "./ask.ts";
-import { answerText, claudeStreamLine, PIPE_GRACE_MS, sweepGroup, usageOf, type Agent, type AuthorConfig, type Usage } from "./run.ts";
+import { agentEnded, agentStarted, answerText, claudeStreamLine, PIPE_GRACE_MS, spawnFailure, sweepGroup, usageOf, type Agent, type AuthorConfig, type Usage } from "./run.ts";
 import { expand, usesPlaceholder } from "./template.ts";
 
 export type { AuthorConfig } from "./run.ts";
@@ -198,6 +198,8 @@ async function draft(agent: Agent, job: AuthorJob, timeoutMs: number, limits: Au
   if (resolved === null) return { attempt: { agent: agent.name, status: "skipped", error: `${program}: not found on PATH`, exitCode: null, ms: 0, steps: 0 }, guide: null, outcome: { kind: "none" } };
 
   const work = mkdtempSync(join(tmpdir(), "school-bridge-author-"));
+  folders.add(work);
+  let pid: number | null = null;
   let guide: string | null = null;
   let steps = 0;
   try {
@@ -213,10 +215,17 @@ async function draft(agent: Agent, job: AuthorJob, timeoutMs: number, limits: Au
     argv[0] = resolved;
 
     // detached: the agent leads its own process group, so a kill ends everything it started.
-    const proc = Bun.spawn(argv, {
-      cwd: work, detached: true, stdout: "pipe", stderr: "pipe",
-      stdin: usesPlaceholder(agent.argv, "{prompt}") ? "ignore" : new TextEncoder().encode(job.prompt),
-    });
+    let proc: Bun.Subprocess<"ignore" | Uint8Array, "pipe", "pipe">;
+    try {
+      proc = Bun.spawn(argv, {
+        cwd: work, detached: true, stdout: "pipe", stderr: "pipe",
+        stdin: usesPlaceholder(agent.argv, "{prompt}") ? "ignore" : new TextEncoder().encode(job.prompt),
+      });
+    } catch (e) {
+      return { attempt: { agent: agent.name, status: "failed", error: spawnFailure(program, e), exitCode: null, ms: Date.now() - started, steps: 0 }, guide, outcome: { kind: "none" } };
+    }
+    // A stop kills every live agent's group (flyingrobots/school#286); this one is live until reaped.
+    agentStarted(pid = proc.pid);
     let why: string | null = null;
     const sweep: { stop?: () => void } = {};
     let done = false; // set once the pipes have closed: the group may be empty, so no sweep starts
@@ -281,8 +290,21 @@ async function draft(agent: Agent, job: AuthorJob, timeoutMs: number, limits: Au
     if (!c.ok) return { attempt: { ...base, status: "refused", error: c.refusal.reason }, guide, outcome: { kind: "refused", refusal: c.refusal, usage } };
     return { attempt: { ...base, status: "succeeded", error: null }, guide, outcome: { kind: "files", files: c.files, bytes: c.bytes, usage } };
   } finally {
+    if (pid !== null) agentEnded(pid);
     remove(work);
+    folders.delete(work);
   }
+}
+
+/**
+ * Every working folder in use now. A stop exits the bridge in one turn, so no attempt's `finally`
+ * runs: the stop deletes them itself, after it has killed their agents (flyingrobots/school#286).
+ */
+const folders = new Set<string>();
+/** Delete every working folder in use now. Called by the bridge's stop, after `killAgents`. */
+export function removeWorkFolders(): void {
+  for (const work of folders) try { remove(work); } catch {}
+  folders.clear();
 }
 
 /** Delete the working folder, first giving back what the agent took away: a folder it locked (chmod 000) is not left behind. */

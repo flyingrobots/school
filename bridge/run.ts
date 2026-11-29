@@ -182,7 +182,7 @@ export function claudeStreamLine(line: string): StreamLine {
 }
 
 /**
- * The process group of every agent running now, gradings and questions alike. Each agent leads a
+ * The process group of every agent running now, gradings, questions and drafts alike. Each agent leads a
  * group of its own (spawned detached), so a signal that stops the bridge never reaches it: the
  * bridge kills these groups itself before it exits (flyingrobots/school#286).
  */
