@@ -326,6 +326,11 @@ export async function askRoute(deps: AskDeps, body: unknown): Promise<Response> 
   }
   const { course, lesson } = where.data;
   const q = parsed.data;
+  // Postgres text cannot hold U+0000, so such a question could never be stored: refused here, not
+  // answered as if the record or the bridge were down.
+  if (q.text.includes("\u0000") || (q.passage ?? "").includes("\u0000")) {
+    return json({ status: "invalid", error: "A question can't hold the character U+0000. Would you like to ask it without it?" }, 400);
+  }
   const found = await deps.lesson(course, lesson);
   if ("status" in found) return json({ status: found.status === 403 ? "refused" : "not found", error: found.error }, found.status);
 
@@ -341,6 +346,12 @@ export async function askRoute(deps: AskDeps, body: unknown): Promise<Response> 
     passage = q.passage;
   } else {
     if (existing === undefined) return json({ status: "invalid", error: "There is no such conversation in this lesson; its first question names the passage." }, 400);
+    // Checked again: the record files a conversation under its encounter's lesson, which a first
+    // question checked against the lesson it named, so a conversation of this lesson may hold a
+    // passage checked against another (another course's lesson with the same block id).
+    if (!passageInLesson(found.page, existing.blockId, existing.passage)) {
+      return json({ status: "invalid", error: "That conversation's passage isn't in this lesson as written, so School can't ask about it here." }, 400);
+    }
     passage = existing.passage;
   }
 
@@ -359,7 +370,13 @@ export async function askRoute(deps: AskDeps, body: unknown): Promise<Response> 
 
   // The question and its ai-help exposure, in the record before any model is asked (RFC 6 §5.1).
   const asked = await deps.school.ask(q);
-  if (asked.status === "duplicate") return json({ status: "duplicate", error: "This question is already in the record; its answer is with the lesson's conversations." }, 409);
+  if (asked.status === "duplicate") {
+    // A question stored with no reply (a failure between storing it and its reply) is not asked again under its id.
+    const answered = turns.find((x) => x.questionId === q.questionId)?.reply !== null && here >= 0;
+    return json({ status: "duplicate", error: answered
+      ? "This question is already in the record; its answer is with the lesson's conversations."
+      : "This question is already in the record with no answer stored, so it isn't asked again. Would you like to ask it again as a new question?" }, 409);
+  }
   if (asked.status === "conflict") return json({ status: "conflict", error: "This question's id already names another question." }, 409);
   if (asked.status === "rejected") {
     return json({ status: "rejected", error: "The record refused this question: its encounter is unknown or does not note help, or it doesn't fit its conversation." }, 400);
