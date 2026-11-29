@@ -2,8 +2,8 @@
 title: "School's architecture"
 author: "Claude (Opus 5.5), agent-written at the maintainer's request. Not yet reviewed by a human."
 created: 2026-11-22
-updated: 2026-11-26
-version: 1.5.1
+updated: 2026-11-27
+version: 1.5.2
 status: "Living reference. Describes flyingrobots/school as read at commit a959505, plus the bridge's `POST /ask` (flyingrobots/school#226), with the record on Postgres since flyingrobots/school#47 and SQLite deleted by flyingrobots/school#49; proposals are in RFCs 2 and 3."
 ---
 
@@ -19,13 +19,13 @@ proposed; for that, read [RFC 2](../../rfc/0002-lessons-written-for-each-learner
 | Section | Covers |
 | --- | --- |
 | [The three parts](#the-three-parts) | Framework, course, learner state, and the trust between them |
-| [The server](#the-server) | Routes, the write guard, file serving |
+| [The server](#the-server) | Routes, the write guard, file serving, the course list |
 | [The pinned skill](#the-pinned-skill) | The `school` skill an authoring agent is given, its manifest digest, and when authoring is off |
 | [The hexagon](#the-hexagon) | The core, its ports and the adapters that implement them |
 | [The learning record](#the-learning-record) | Tables, rules, encounters, what the rules do and do not guarantee |
 | [The bridge](#the-bridge) | How explanations are graded |
 | [The web app](#the-web-app) | What exists of the interface |
-| [Trust and known defects](#trust-and-known-defects) | What School assumes, and what is broken |
+| [Trust and known defects](#trust-and-known-defects) | What School assumes, and what is broken; fetching a course repository and previewing an install |
 | [Configuration](#configuration) | Every environment variable |
 | [Secrets](../secrets/README.md) | Where the three secrets live (the macOS Keychain) and how each reaches its process; its own page |
 
@@ -79,26 +79,27 @@ JSON API.
 
 | Method | Path | Does |
 | --- | --- | --- |
-| GET | `/api/courses` | Lists installed courses, each with its `name` (the slug in addresses), `title`, `trusted` (false for a course in [safe mode](#trust-and-known-defects)), and `summary`, `author`, `license` and `format`, each null when the course does not declare it ([a course's folder](../course-format/README.md)), with lesson and reference counts, and each course's `quizzes` and `answeredCorrectly`; the counts are `null` for a course whose lessons cannot be read |
+| GET | `/api/courses` | Lists every course in [the course list](#the-course-list), configured or installed, each with its `name` (the slug in addresses), `title`, `trusted` (false for a course in [safe mode](#trust-and-known-defects)), and `summary`, `author`, `license` and `format`, each null when the course does not declare it ([a course's folder](../course-format/README.md)), with lesson and reference counts, and each course's `quizzes` and `answeredCorrectly`; the counts are `null` for a course whose lessons cannot be read. An installed course that is listed but not served has `lessons`, `quizzes` and `answeredCorrectly` `null`, `reference` 0, and its reason in `lessonsError` |
 | GET | `/api/resume` | What to study now, from where the learner left off: `continue`, `next`, `start`, `finished` or `nothing` ([the home page](../home-page/README.md)); each but `nothing` names its course and gives its `trusted` |
 | GET | `/api/feedback` | The newest succeeded grading: its course, the course's `trusted`, lesson, the prompt it answered and the findings; `null` before any. A course no longer served gives `trusted: false` |
 | GET | `/api/review?tz=` | The questions due for review now, across courses, each with its course's `trusted`, its lesson, question and reason ([due review](../due-review/README.md)); the reason names its day in `tz` |
-| GET | `/api/activity?days=14&tz=` | Each course's `trusted`, its study days in the last `days` (1 to 60), and how many questions come back on each day ahead, as days in `tz` |
+| GET | `/api/activity?days=14&tz=` | Each course's `trusted`, its study days in the last `days` (1 to 60), and how many questions come back on each day ahead, as days in `tz`; and its `quizzes` and `mastery`, how many of them are `notStarted`, `settling`, `holding` and `faded` at the server's clock ([the home page](../home-page/README.md#how-each-course-is-holding)) |
 | GET | `/api/showcase` | What's ahead: every lesson with a quiz not yet answered correctly, with its hook ([a course's folder](../course-format/README.md#a-lessons-hook)) and its course's `trusted` |
-| GET | `/api/courses/:c` | One course: its `name`, `title`, `trusted`, `summary`, `author`, `license` and `format` (null when not declared), lessons with correct-quiz counts, reference documents. Lessons that cannot be read are `lessons: null` with the reason in `lessonsError`, still a 200 with the reference documents |
+| GET | `/api/courses/:c` | One course: its `name`, `title`, `trusted`, `summary`, `author`, `license` and `format` (null when not declared), lessons with correct-quiz counts and `mastery`, how many of each lesson's quizzes are `notStarted`, `settling`, `holding` and `faded` at the server's clock ([the course page](../course-page/README.md#each-lessons-mastery)), reference documents. Lessons that cannot be read are `lessons: null` with the reason in `lessonsError`, still a 200 with the reference documents. An installed course that is listed but not served answers the same shape with `reference: []`, and its lessons and reference files answer 404 |
 | GET | `/api/courses/:c/lessons/:id` | One lesson, read: `{ course, view, lesson, prev, next, hasReference }`, `view` `web` (the default) or `slides` (`?view=`). It writes nothing to the record and opens no encounter in either view; the web view's encounter is opened with the POST below (flyingrobots/school#321) |
 | POST | `/api/courses/:c/lessons/:id` | Opens the lesson in the web view: opens or resumes the learner's encounter, and answers with the GET's fields, `lesson` being what the encounter snapshotted (a review section included), and `encounterId`, `answers`, `explanations` and `review`. Opening again resumes the same encounter. The body is not read; send `{}`. `?aid=1` declares that the client records every exposure it shows, so the encounter is opened with aid tracking 1; absent, it is untracked and its aid unknown. Any other `aid` value is refused (400), as is a `?view=` other than `web`. `?tz=` is the zone a review reason names its day in |
 | POST | `/api/answer` | Records a quiz answer |
 | POST | `/api/explanation` | Saves an explanation, before any grading |
 | POST | `/api/grade` | One grading attempt through the bridge |
 | POST | `/api/view` | Records a view |
-| POST | `/api/exposure` | Records help shown for a block: `{ exposureId, encounterId, blockId, kind }`, kind `hint`, `model-answer`, `feedback` or `reference`. A stored or resent id answers 200 (`stored`, `duplicate`); the id naming something else is a conflict (409); no such encounter, an untracked one, or a block that is not a quiz or explain block in its snapshot is rejected (400) |
+| POST | `/api/exposure` | Records help shown for a block: `{ exposureId, encounterId, blockId, kind }`, kind `hint`, `model-answer`, `feedback` or `reference`; `ai-help` is refused (400), since only the server records help for a whole encounter. A stored or resent id answers 200 (`stored`, `duplicate`); the id naming something else is a conflict (409); no such encounter, an untracked one, or a block that is not a quiz or explain block in its snapshot is rejected (400) |
 | GET | `/api/aid/:submissionId` | One answer's or explanation's derived aid: `{ submissionId, aid }`, aid `aided`, `no-recorded-aid` or `unknown`. No such submission is 404; an id that is not a UUID is refused (400) |
 | GET | `/api/settings/status` | Whether the bridge answers |
 | GET | `/api/settings/authoring` | Whether authoring is on: `{ authoring: "on", skill: { digest, files } }`, the [pinned skill](#the-pinned-skill)'s manifest digest and file count, or `{ authoring: "off", reason }`. Nothing authors a course yet |
 | GET, POST | `/api/settings/bridge` | The bridge address and token; the token is never returned except once when generated. A new address clears a saved token, and is refused (409) while the token comes from the environment |
 | GET, POST | `/api/settings/agents` | The bridge's agents as its file declares them; a POST only reorders them and switches them on or off |
 | POST | `/api/settings/agents/test` | Runs one declared agent for real |
+| POST | `/api/installs/preview` | `{url, commit}`: fetches, extracts and checks one commit of a course repository in the course store's `staging/`, and answers what was found, the suggested name and any progress already under it; `courses/` and the record are unchanged ([previewing an install](#previewing-an-install)). A refusal is a 422 with its stage and reason, a malformed body 400, and no course store 503. Refused when `Sec-Fetch-Site` is present and is not `same-origin`: 403 `{ status: "forbidden", error }`. A failure that is not a refusal (the store or the record) is 500 `{ status: "failed", error }`, with the reason in School's log and the preview's folder deleted |
 | POST | `/api/speak` | `{ course, lesson }` or `{ feedback: true }`, never text: the server builds the text and submits it to AI-TTS through the bridge; `{ id, state, segments }`. No bridge, or no daemon, is a 503 with the reason ([reading aloud](../reading-aloud/README.md)) |
 | GET | `/api/speak/:id` | That reading's progress, each segment ready or not |
 | GET | `/api/speak/:id/segments/:n` | One segment's WAV, with byte ranges |
@@ -124,7 +125,60 @@ lesson, the one GET that used to, is the POST above (flyingrobots/school#321).
 
 No endpoint can set an agent's command. `POST /api/settings/agents` forwards only each agent's
 name and on/off switch, and the bridge's `PUT /config` accepts only a reordering of the agents
-its file already declares; commands are written by editing that file on the host.
+its file already declares, in the grading list, the ask list or both; commands are written by
+editing that file on the host.
+
+### The course list
+
+The server serves configured and installed courses together, under one set of names (RFC 7 §5.2 and
+§7, flyingrobots/school#234). `server/course-registry.ts` builds the list:
+
+- **Configured courses** come from `SCHOOL_COURSES`, `SCHOOL_COURSE` and `SCHOOL_UNTRUSTED_COURSES`,
+  each with its `course.json`, read once at start.
+- **Installed courses** come from `school.installed_courses()`, read again by every request that
+  uses the list. An install, a removal or a trust choice in the record is therefore served on the
+  next request, with no restart. Each is served from `<SCHOOL_COURSE_STORE>/courses/<install id>/`,
+  with the record's title. It is untrusted, and so in [safe mode](#trust-and-known-defects),
+  unless the record's latest trust choice for that install trusts it.
+- **An install that is listed but not served.** The first time the list sees an install, it
+  computes the folder's content digest and compares it with the record's `content_sha256`
+  ([a course's folder](../course-format/README.md#an-installed-courses-folder)). Then, on every
+  request, it checks that the folder still exists and is unchanged (below). A folder that is
+  missing, holds other files, or holds anything but regular files and folders is still listed,
+  with `lessons: null` and its reason
+  in `lessonsError`, and none of its files are served. So is a folder the file system cannot read
+  (an unreadable subfolder, or one that vanishes while it is read): only that install is affected,
+  every other course is still served, and the failure is not remembered, so the install is served
+  again once its folder is fixed. A reason names the install by id and says what failed; it never
+  holds an absolute path of the course store. With no `SCHOOL_COURSE_STORE`, every install is
+  listed this way. The start logs each such course to stderr.
+- **A name both configured and installed** stops the start with exit code 2. The message names the
+  configured folder and the install id. If such a row is written while School runs, School logs
+  it to stderr once and the configured course keeps the name.
+- **When the record cannot be reached.** A configured course is found by name without reading the
+  record, so its lessons and reference files never wait on `installed_courses()`. If a read of the
+  list cannot reach the record, the configured courses are still served, and each install the list
+  last saw is listed with `lessons: null` and a reason saying the record cannot be reached; none of
+  its files are served until the record answers. The server logs the outage once, and again when
+  the record answers.
+
+An install's folder is written once and never changed, so its digest is not computed on every
+request (flyingrobots/school#322). Just before computing it, the list takes a **fingerprint** of the
+folder: the device, inode, size, and modification and change times, in nanoseconds, of every file
+and folder in it, the folder itself included. Every request compares the fingerprint, one `lstat`
+per entry and no hashing. A file added, removed or renamed changes its folder's times, so the
+entries already listed are enough. On any difference the list computes the digest again: a folder
+whose digest is still the record's is served, with a new fingerprint, and one whose digest is not is
+listed as not served, trusted or not, with a reason naming the install id. So a file changed while
+School runs is checked at each request, and one put back as it was recorded is served again. The
+check is not a lock: a file can change in the small window between the check and the read, which
+takes write access to the course store. A filesystem with coarse timestamps could also miss a
+change made in the same tick as the one before it. Nothing
+writes into the course store yet: the install routes are later tasks of RFC 7.
+
+A request that fails, most often because the record cannot be reached, answers `503` with
+`{ error }` in JSON, a neutral sentence with no stack trace, and the server logs the error's message
+to stderr.
 
 In short: the server is thin. It answers only to its own names, serves files safely, guards
 writes against ordinary cross-site requests, and hands learning-record work to Postgres functions.
@@ -160,7 +214,7 @@ section names each piece as it is in the code.
 | --- | --- | --- |
 | Model | `server/core/model.ts` | Zod schemas for every value that crosses a port or the HTTP API |
 | Ports | `server/core/ports.ts` | `LearningRecord` (the record), `Grader` (an explanation to findings or a failure) and `Clock` |
-| Use cases | `server/core/school.ts` | `createSchool`: open a lesson, submit an answer, save, grade and read explanations, record views and exposures, read aid |
+| Use cases | `server/core/school.ts` | `createSchool`: open a lesson, submit an answer, save, grade and read explanations, record views and exposures, read aid, choose an explanation's pitch from mastery (`server/core/explain-pitch.ts`, [mastery](../mastery/README.md#pitching-an-explanation)) |
 | HTTP adapter and composition root | `server/server.ts` | Parses each request with the model, calls one use case, and wires the core to its adapters; it also reads the course folders itself (`server/blocks.ts`), which are not behind a port |
 | Postgres adapter | `server/adapters/postgres.ts` | `LearningRecord` as one call of a `school.*` function per method, every result parsed by the model |
 | `Sql` port and its drivers | `server/adapters/sql.ts`, `pglite.ts`, `bunsql.ts` | One `query(text, params)`; PGlite in process, or `Bun.SQL` on a pool |
@@ -205,7 +259,8 @@ contract suite holds every driver under it to the same behaviour.
 The record is Postgres, built by the numbered migrations in `server/db/migrations/` (`0001_init.sql`,
 `0002_exposures.sql`, `0003_last_studied.sql`, `0004_decision_notes.sql`, `0005_read_committed.sql`,
 `0006_due_review.sql`, `0007_since_last_here.sql`, `0008_study_days.sql`, `0009_time_zone_choices.sql`,
-`0010_course_installs.sql`, `0011_mastery.sql`) and reached only through the functions they define[^rfc3]. Its rules are SQL so
+`0010_course_installs.sql`, `0011_mastery.sql`, `0012_ai_help.sql`, `0013_mastery_rollup.sql`,
+`0014_faded_review.sql`, `0015_course_progress.sql`, `0016_authoring.sql`, `0017_conversations.sql`) and reached only through the functions they define[^rfc3]. Its rules are SQL so
 that server code does not have to be trusted to keep them[^adr9]. This section states what those
 rules guarantee, and what they do not.
 
@@ -220,7 +275,7 @@ start rather than serve from its own copy.
 | Step at startup | What happens |
 | --- | --- |
 | 1. The SQLite check | If `DB_PATH` (default `<SCHOOL_STATE>/progress.db`, the old SQLite record) exists and holds any answer, explanation or view, or cannot be read as SQLite, the server exits with code 2 and names the file, before it opens Postgres. Nothing migrates from SQLite (RFC 3 §3.3). |
-| 2. Migrations, as the owner | On Postgres, not in the server: the migrate job (`server/migrate.ts`; the one-shot `migrate` service in `server/compose.yaml`, which the server waits for with `service_completed_successfully`) connects with `SCHOOL_MIGRATE_URL`, runs `server/db/migrate.ts` on one reserved connection, gives `school_app` `LOGIN` and the password `SCHOOL_APP_PASSWORD` (sent as a SCRAM verifier), clears every setting on the role (`ALTER ROLE school_app RESET ALL`, also per database), revokes `CREATE` and `TEMPORARY` on the database from `PUBLIC`, and exits. On PGlite the server runs the migrations itself, on its one session, which is the superuser. |
+| 2. Migrations, as the owner | On Postgres, not in the server: the migrate job (`server/migrate.ts`; the one-shot `migrate` service in `server/compose.yaml`, which the server waits for with `service_completed_successfully`) connects with `SCHOOL_MIGRATE_URL`, runs `server/db/migrate.ts` on one reserved connection, gives `school_app` `LOGIN` and the password `SCHOOL_APP_PASSWORD` (sent as a SCRAM verifier), clears every setting on the role (`ALTER ROLE school_app RESET ALL`, also per database), revokes `CREATE` and `TEMPORARY` on the database from `PUBLIC`, and exits. Jobs on several databases of one Postgres cluster may run at once ([below](#migrate-jobs-on-one-cluster)). On PGlite the server runs the migrations itself, on its one session, which is the superuser. |
 | 3. The login check | On Postgres the server logs in with `school_app`'s URL and refuses to start (exit 2, naming each reason, and the host, never a password) unless every check in [the login check](#the-login-check) holds. PGlite has no login and skips this. |
 | 4. Requests, as `school_app` | PGlite's session runs `SET ROLE school_app` once. On `Bun.SQL`, every statement still runs in its own transaction that starts with `SET LOCAL ROLE school_app`. The server checks that `current_user` is `school_app` before it serves. |
 | 5. Function calls only | The server's record accepts only `SELECT * FROM school.<function>($1, ...)`; anything else is refused before the driver sees it. |
@@ -229,6 +284,25 @@ On Postgres the server holds only `school_app`'s credentials (flyingrobots/schoo
 stay as defence in depth. PGlite's session is the superuser and takes `school_app`'s role, so there a
 statement that resets the role would get the superuser back; step 5 is what stops it, a guard
 rail, not tamper-proofing. PGlite is for development and tests only.
+
+### Migrate jobs on one cluster
+
+A Postgres server (a cluster) can hold more than one School record, each in a database of its own:
+the test server does, and so could a host that serves more than one learner. Jobs on different
+databases may run at once and all succeed (flyingrobots/school#356). The job's advisory locks cover
+only its own database, while `school_owner`, `school_app` and the server's connection limit
+belong to the whole cluster, so the job handles three things that cross databases:
+
+| Shared by the cluster | What the job does | Before flyingrobots/school#356 |
+| --- | --- | --- |
+| `max_connections` | Opens one connection, and runs the whole job on it | It held ten (Bun.SQL's default pool), so a few jobs at once failed with 53300, `too_many_connections` |
+| The roles, created if absent | When a job on another database creates a role between this job's check and its `CREATE ROLE`, the job waits for that job's transaction and takes the role as created: it catches `unique_violation` (23505) and `duplicate_object` (42710) from that statement only | On a cluster without the roles, every job but one failed with 23505 on `pg_authid_rolname_index` |
+| `school_app`'s catalog row | The role update waits for another transaction's change to the row, then retries on Postgres's `tuple concurrently updated`, up to 20 times with a short random pause. It throws any other error at once | Unchanged |
+
+_Table 1. What a migrate job shares with jobs on other databases of the same cluster, and how it
+handles each. Jobs on different clusters share nothing, and none waits on another._
+
+The cases are in `server/adapters/migrate-cluster.test.ts` (the [test plan](test-plan.md#migrate-jobs-on-one-cluster-flyingrobotsschool356)).
 
 ### The login check
 
@@ -243,7 +317,7 @@ connection, in the record's database. The server refuses to start if any of thes
 | 4 | Owns no schema (schema `school` included), relation, function, type or database | the owner's login, objects it created |
 | 5 | Outside `pg_catalog` and `information_schema`: no privilege on any table, view, materialized view or foreign table (`SELECT` to `MAINTAIN`), no `USAGE`, `SELECT` or `UPDATE` on any sequence, no column privilege | table, column, sequence and `MAINTAIN` grants |
 | 6 | In `pg_catalog` and `information_schema`: no write privilege on any relation (except `UPDATE` on `pg_settings`, which Postgres grants `PUBLIC` and which is `SET`), and no `SELECT` on the relations Postgres withholds from an ordinary role (`RESTRICTED_RELATIONS`: `pg_authid`, `pg_statistic`, `pg_shadow` and 20 more) | catalog grants to it or to `PUBLIC` |
-| 7 | It may execute no function outside `pg_catalog` and `information_schema` but the 27 in `GRANTED_FUNCTIONS` (the migrations' grants), and none of the 55 built-ins Postgres withholds from an ordinary role (`RESTRICTED_FUNCTIONS`: `lo_import`, `lo_export`, `pg_read_file`, `pg_ls_dir`, `pg_reload_conf` and the rest), whether granted to it or to `PUBLIC` | function grants, helpers in `school`, functions in `public` |
+| 7 | It may execute no function outside `pg_catalog` and `information_schema` but the 37 in `GRANTED_FUNCTIONS` (the migrations' grants), and none of the 55 built-ins Postgres withholds from an ordinary role (`RESTRICTED_FUNCTIONS`: `lo_import`, `lo_export`, `pg_read_file`, `pg_ls_dir`, `pg_reload_conf` and the rest), whether granted to it or to `PUBLIC` | function grants, helpers in `school`, functions in `public` |
 | 8 | No privilege granted to it by name on any relation, column, function (but the granted ones), schema (but `USAGE` on `school`), database, type, language, large object, foreign-data wrapper, foreign server or tablespace; no parameter privilege (`pg_parameter_acl`) granted to it or to `PUBLIC` | direct grants, `GRANT SET ON PARAMETER` |
 | 9 | No default privileges (`pg_default_acl`) granting to it or to `PUBLIC`, and none set by it | future grants |
 | 10 | No `CREATE` on any schema; no `CREATE` or `TEMPORARY` on the record's database | creating objects there |
@@ -289,6 +363,18 @@ explanation's aid in `submission_aid`: **unknown** when the encounter's `aid_tra
 **no recorded aid** otherwise. Aid is never stored, and `seq`, not `at`, decides before and after.
 `POST /api/exposure` stores them. The lesson page opens lessons with `?aid=1` and posts each
 exposure it shows (see [the lesson page](../lesson-page/README.md#the-help-it-records)).
+
+Whenever a model shows the learner more about a lesson, the rule is the same: the server records one
+exposure of kind `ai-help` for the whole encounter, before the model is asked, and every quiz answer
+or explanation in that encounter with a larger `seq` is aided, whichever block it belongs to (RFC 6
+§5.1). Migration 0012 adds it. `ai-help` is the only kind whose `block_id` is NULL, and the table
+checks that it is NULL exactly then (`exposures_block`). `record_lesson_help(exposure_id,
+encounter_id, kind, at)` stores one, idempotent by its id, and rejects an encounter that does not
+exist or does not track aid; it is the port's `recordLessonHelp`. `submission_aid`, `due_review` and
+`quiz_episodes` (so mastery too) read an exposure with no block as one to every block of its
+encounter. `POST /api/exposure` refuses the kind: the browser cannot record it or skip it. The rule
+errs toward marking aid: a lesson with five quizzes and one question to the model brings up to five
+items back for review.
 
 Decisions are notes that name their evidence (RFC 2 §3 and §5). Migration 0004 adds
 `decision_notes`: what School chose (a course, a lesson, or a block of a lesson), the rule that
@@ -336,15 +422,72 @@ of its files' manifest, and its title and format), `course_removals`, and `cours
 nothing; `school.choose_course_trust(install_id, trusted, at)` answers `stored`, or `rejected` for no
 such install; `school.installed_courses()` lists each name's latest install with no later removal,
 and its latest trust choice (none is untrusted). They are the port's `installCourse`,
-`removeInstalledCourse`, `chooseCourseTrust` and `installedCourses`. Nothing serves an installed
-course yet: the course list is still read from configuration (RFC 7 §10, task 4).
+`removeInstalledCourse`, `chooseCourseTrust` and `installedCourses`. [The course list](#the-course-list)
+serves each current install beside the configured courses.
 Migration 0011 (RFC 5 §4.1, flyingrobots/school#217) adds `school.mastery(course, blocks, at, delay_ms)`,
 the port's `mastery`: per quiz, its stability and its strength at `at`, read from the record each
 time it is asked and never stored. It reads episodes through `school.quiz_episodes`, the same
 episodes and weaknesses as due review, which only the record's own functions call. The measure is
 in [mastery](../mastery/README.md).
+Migration 0013 (RFC 5 §4.5, flyingrobots/school#218) adds
+`school.mastery_rollup(course, groups, at, delay_ms)`, the port's `masteryRollup`: per group of quiz
+blocks (a lesson, or a whole course), how many are not started, settling, holding and faded, and
+their mean strength, from `school.mastery`. It is in [mastery](../mastery/README.md#rolling-up-to-lessons-and-courses).
+Migration 0014 (RFC 5 §4.6, flyingrobots/school#219) replaces `due_review`, with its signature and
+its three rules unchanged, to add `due-review/faded`: a settled quiz whose strength from
+`school.mastery` is below one half, ranked after the weak rules and filling only what they leave of
+the limit ([due review](../due-review/README.md#faded-quizzes)).
+Migration 0015 (RFC 7 §5.2, flyingrobots/school#237) adds `school.course_progress(course)`, the
+port's `courseProgress`: how many encounters were opened under a course name, how many answers and
+explanations were given in them, and how many views were recorded under it, whether or not any
+course is served under that name now. The [install preview](#previewing-an-install) reads it to say
+whether a name already holds progress.
+Migration 0016 (RFC 9 §5.5, flyingrobots/school#258) records authoring in three more append-only
+tables, before any of RFC 9's routes use them: `authoring_requests` (what the learner asked of a
+course, on which install, with the skill's digest and School's version; 1 to 20,000 characters),
+`authoring_drafts` (each round of a request, at most two: `ready` or `refused` by the check with the
+agent, the draft commit and its digest, or `failed` with no commit; a second round only after a
+refused first that has no decision) and `authoring_decisions` (one per draft, `accepted` with its install and patch, or
+`discarded`). `school.request_authoring(...)` answers `stored`, `duplicate`, `conflict`, or `refused`
+when the base is not the course's current install; `school.record_draft(...)` answers `stored`,
+`duplicate`, `conflict`, or `rejected` for no such request or a round out of turn (round 2 only follows a refused round 1 with no decision);
+`school.decide_draft(...)` answers `stored`, `duplicate`, `conflict`, or, storing nothing,
+`already-decided`, `not-ready` (an accept of a draft that is not `ready`), `stale` (the accepted
+install is no longer current) or `rejected` (no such draft, an accept naming another install, or a discard of a draft an install already names); `school.course_authoring(course)` lists a course's
+requests with their drafts and decisions. They are the port's `requestAuthoring`, `recordDraft`,
+`decideDraft` and `courseAuthoring`. `course_installs` gains the source `authored`, with
+`parent_install_id` and `draft_id`; `school.install_course` takes both and answers `stale` when an
+authored install's parent is no longer current, or `rejected` when its draft is not an undecided
+`ready` draft of a request on that parent whose commit and content digest the install names, and `school.installed_courses()` reports both.
+One extension beyond RFC 9 Figure 5.2 stays: a `failed` draft may be discarded, so the 14-day sweep can close it.
 `school.latest_feedback()` is the succeeded grading with the highest `seq` and where its explanation
 was written; the port's `latestFeedback`. A failed attempt is never feedback.
+
+Conversations about a passage are migration 0017 (RFC 6 §5.2, flyingrobots/school#225), in three
+more append-only tables. `conversations` holds one row per passage asked about: the course and
+lesson of the encounter it was opened in, the block where the passage begins (any block of the
+lesson but the page itself), and the passage, at most 2,000 characters. `questions` holds each
+question, at most 4,000 characters, with the encounter it was asked in and `exposure_seq`, its own
+`ai-help` exposure of that encounter (`questions_exposure_encounter` holds the two to the same
+encounter, and `questions_exposure` gives each exposure to one question). `replies` holds at most
+one reply per question (`replies_question`): `succeeded` with the answer, or `failed` with the
+reason and whatever text reached the learner, with the sources it quoted, the agent, the model, and
+the token counts when the agent reports them.
+
+`school.ask(conversation_id, question_id, encounter_id, block_id, passage, text, at)` is the port's
+`ask`. In one transaction it opens the conversation on its first question, records the question's
+`ai-help` exposure through `record_lesson_help`, and stores the question, so the exposure's `seq` is
+smaller than that of any answer given after it. It answers `stored`; `duplicate` for the same id and
+the same question; `conflict` for the same id and another question; or `rejected`, storing nothing,
+when the encounter does not exist or does not track aid, when a new conversation has no passage or
+its block is not in the encounter's snapshot, or when a later question gives a passage or is asked
+in an encounter of another lesson. It serialises per conversation and per question on advisory
+locks, so it refuses to run under anything but READ COMMITTED.
+`school.record_reply(question_id, status, text, sources, agent, model, usage, error, at)`, the
+port's `recordReply`, stores the one reply: `stored`, `duplicate`, `conflict`, or `rejected` for no
+such question. `school.lesson_conversations(course, lesson)`, the port's `lessonConversations`,
+reads a lesson's conversations in `seq` order, each with its questions in `seq` order and their
+replies. Nothing calls them over HTTP yet.
 
 **Figure 3. The learning record's tables**
 
@@ -399,8 +542,42 @@ erDiagram
         bigint seq PK
         uuid exposure_id UK "client UUID"
         uuid encounter_id FK
-        text block_id
-        text kind "hint, model-answer, feedback, reference"
+        text block_id "NULL exactly for ai-help: the whole encounter"
+        text kind "hint, model-answer, feedback, reference, ai-help"
+        timestamptz at
+    }
+    CONVERSATIONS ||--o{ QUESTIONS : "collects"
+    ENCOUNTERS ||--o{ QUESTIONS : "is asked in"
+    QUESTIONS ||--|| EXPOSURES : "records, kind ai-help"
+    QUESTIONS ||--o| REPLIES : "is answered by"
+    CONVERSATIONS {
+        bigint seq PK
+        uuid conversation_id UK "caller UUID"
+        text course
+        text lesson
+        text block_id "where the passage begins"
+        text passage "at most 2,000 characters"
+        timestamptz at
+    }
+    QUESTIONS {
+        bigint seq PK
+        uuid question_id UK "caller UUID"
+        uuid conversation_id FK
+        uuid encounter_id FK
+        text text "at most 4,000 characters"
+        bigint exposure_seq FK "its ai-help exposure, same encounter"
+        timestamptz at
+    }
+    REPLIES {
+        bigint seq PK
+        uuid question_id FK "unique: one reply per question"
+        text status "succeeded or failed"
+        text text
+        jsonb sources "quoted sources, checked"
+        text agent
+        text model
+        jsonb usage "token counts, when reported"
+        text error "set exactly when failed"
         timestamptz at
     }
     ENCOUNTERS |o--o{ DECISION_NOTES : "is chosen for"
@@ -421,13 +598,52 @@ erDiagram
         bigint seq PK
         uuid id UK "caller UUID"
         text course "the name the learner chose"
-        text source "git or bundle"
+        text source "git, bundle or authored"
         text url "https, set for git"
         text bundle_sha256 "set for bundle"
-        text commit
+        text commit "the draft commit, for authored"
         text content_sha256 "the files' manifest"
         text title
         integer format "NULL when undeclared"
+        uuid parent_install_id FK "set for authored"
+        uuid draft_id FK "set for authored, once per draft"
+        timestamptz at
+    }
+    COURSE_INSTALLS ||--o{ AUTHORING_REQUESTS : "is the base of"
+    AUTHORING_REQUESTS ||--o{ AUTHORING_DRAFTS : "is drafted in"
+    AUTHORING_DRAFTS ||--o| AUTHORING_DECISIONS : "is decided by"
+    AUTHORING_DRAFTS ||--o| COURSE_INSTALLS : "becomes"
+    AUTHORING_REQUESTS {
+        bigint seq PK
+        uuid id UK "caller UUID"
+        text course
+        uuid base_install_id FK "the current install when asked"
+        text text "1 to 20,000 characters"
+        text skill_sha256 "the skill's manifest"
+        text school_version
+        timestamptz at
+    }
+    AUTHORING_DRAFTS {
+        bigint seq PK
+        uuid id UK "caller UUID"
+        uuid request_id FK
+        integer round "1, or 2 after a refused 1"
+        text status "ready, refused or failed"
+        text agent "NULL only when failed"
+        text commit "set unless failed"
+        text content_sha256 "set unless failed"
+        text check_message "set exactly when refused"
+        integer input_tokens
+        integer output_tokens
+        timestamptz at
+    }
+    AUTHORING_DECISIONS {
+        bigint seq PK
+        uuid id UK "caller UUID"
+        uuid draft_id FK "UK: one per draft"
+        text decision "accepted or discarded"
+        uuid install_id FK "set exactly when accepted"
+        text patch "set exactly when accepted"
         timestamptz at
     }
     COURSE_REMOVALS {
@@ -447,13 +663,14 @@ erDiagram
 
 *Figure 3. The learning record's tables, in schema `school`. Every row takes its `seq` from one
 shared sequence, so "before" and "after" across tables compare `seq`, never `at`. `VIEWS` (page
-views) and `TIME_ZONE_CHOICES` (the learner's time zone) are omitted. `EXPOSURES` is written only by `POST /api/exposure`, which the
-lesson page calls for each help it shows.*
+views) and `TIME_ZONE_CHOICES` (the learner's time zone) are omitted. `EXPOSURES` is written by `POST /api/exposure`, which the
+lesson page calls for each help it shows, and by `school.ask`, through `record_lesson_help`, for each question about a passage (RFC 6).*
 
 | Rule | How it is enforced | What it does not cover |
 | --- | --- | --- |
 | Rows are never updated, deleted or truncated | `BEFORE UPDATE OR DELETE` row triggers and `BEFORE TRUNCATE` statement triggers on every table | The owner or the superuser can drop a trigger. Guard rails, not tamper-proofing. |
 | The server can only call the public functions | `school_app` has `EXECUTE` on them by name and no table privilege; `EXECUTE` is revoked from `PUBLIC`; the server's record refuses any other statement | A process holding the superuser or owner URL: on Postgres only the migrate job and the backup service do; on PGlite the server's own session is the superuser. A hand grant to `school_app` the login check cannot detect (see [the login check](#the-login-check)) |
+| A question is stored with its aid, or not at all | `school.ask` writes the conversation, the `ai-help` exposure and the question in one transaction; `questions_exposure_encounter` holds the exposure to the question's encounter; advisory locks per conversation and question, so a resend at the same moment is a `duplicate` with no second exposure | A direct `INSERT` by the owner |
 | A resent submission stores nothing | Unique `answers.submission_id`; `school.submit` answers `duplicate`, or `conflict` for a different answer under the same id | Nothing further |
 | `correct` and `first_try` come from the snapshot | `school.submit` derives them from the encounter's stored snapshot; the client's are ignored. A partial unique index allows one first try per block and encounter, even under concurrent answers | A direct `INSERT` by the owner |
 | An acknowledged answer survives the server's crash | The 200 is sent after the function's transaction commits; a test kills the server hard and reads the answer back | On PGlite, an operating-system crash or power cut: PGlite writes through to its folder but does not `fsync`, so the last commits may be lost. Real Postgres `fsync`s each commit. Under compose, the `backup` service dumps the record every six hours and keeps 28 dumps, on the same machine ([backup and restore](../../workflows/backup-and-restore/README.md)); an answer since the last dump is not in any dump. |
@@ -462,7 +679,9 @@ Every adapter of the record passes one contract suite (`server/contract/learning
 replays one learner's history (`server/contract/learner-history.ts`). Both run on PGlite in every
 test run, and in CI also on a real Postgres server through `Bun.SQL`, the driver the server uses;
 CI fails the build if any of the real-Postgres cases skipped or a PGlite case has no `Bun.SQL`
-counterpart (`server/testing/postgres-gate.ts`).
+counterpart (`server/testing/postgres-gate.ts`). The conversation tables' storage rules, no
+direct access for `school_app` and no update, delete or truncate even by the owner, are checked on
+both drivers too (`server/contract/conversation-tables.ts`).
 
 The concurrent cases run against real Postgres too, in the same CI job and under the same gate
 (`server/adapters/bunsql.concurrency.test.ts`). Each race is held inside the database: a
@@ -557,8 +776,8 @@ throws before the failure is stored ([flyingrobots/school#17](https://github.com
 
 | Property | Today |
 | --- | --- |
-| Agents | Command templates, tried in order; output must match the response schema. Declared, commands included, only in the bridge's file on the host. |
-| Isolation | No shell, an empty working folder, the process tree killed on timeout. This is not filesystem confinement: an agent can do whatever its own command allows. |
+| Agents | Command templates, tried in order; output must match the response schema. One that is missing, cannot be started (its attempt says `could not start <program> (<code>)`), fails or answers off-schema hands over to the next. Declared, commands included, only in the bridge's file on the host. |
+| Isolation | No shell, an empty working folder, the process tree killed on timeout and when the bridge is stopped (SIGTERM or SIGINT). A child that leaves the agent's process group (`setsid`) is outside that tree and survives both. This is not filesystem confinement: an agent can do whatever its own command allows. |
 | Local or hosted | Agents are launched locally; whether inference is local depends on the agent. A hosted CLI sends the prompt and the explanation over the network. |
 | Grading | Fidelity, completeness, accessibility, each `meets`, `partly` or `misses`, or insufficient evidence; quoted contradictions are checked to exist in the source, not to support the criticism |
 
@@ -578,6 +797,14 @@ delta is ignored. A caller that hangs up stops the agent, and `agent` in the end
 unless the caller received some of that agent's words. After a kill the bridge waits 500 ms for
 the agent's pipes to close, then stops reading them, so a child that left the process group cannot
 hold the queue. The cases are in the [test plan](test-plan.md#asking-the-bridge-a-question).
+
+Every kill, of a grading agent or a question's, sends SIGKILL to the agent's process group and
+sends it again every 50 ms until the pipes close, for at most 500 ms. A child the agent forks just
+as the first signal lands can miss it and hold the pipes; a later one ends it, so it cannot hold
+either queue. The sweep stops by 500 ms because once the group is empty its number can be reused,
+and a kill that lands after the pipes have closed starts no sweep: it ends the agent alone, never
+its group. Group numbers 0 and 1 are never swept
+(flyingrobots/school#285; the cases are in the [test plan](test-plan.md#killing-an-agent-flyingrobotsschool285)).
 
 The bridge also reads aloud: it hands text the server built to the AI-TTS daemon on the host's
 Unix socket, for synthesis only, and serves the audio back for the browser to play
@@ -645,6 +872,7 @@ is currently broken.
 | Everyone who can reach it | No login: anyone on the tailnet or localhost can use the API, including settings |
 | Trusted courses (`SCHOOL_COURSES`, `SCHOOL_COURSE`) | Their files render on School's origin with School's authority, which includes the settings API and the bridge that runs the learner's agents. RFC 1 decided installed courses are trusted code. |
 | Untrusted courses (`SCHOOL_UNTRUSTED_COURSES`) | Not trusted with School's authority: they are served in safe mode, and their files cannot run script on School's origin (below) |
+| Installed courses ([the course list](#the-course-list)) | Untrusted, and served in safe mode, unless the record's latest trust choice for that install trusts them; an update is a new install, so it starts untrusted |
 | Configured agents | They run with the learner's account on the host, under their own commands' limits |
 
 An untrusted course is served in safe mode (flyingrobots/school#210, RFC 4 step 2). Its reference files of any type (`/courses/:c/reference/*`) and its course and lesson JSON (`/api/courses/:c`, `/api/courses/:c/lessons/:l`) carry two headers a trusted course's responses do not:
@@ -670,13 +898,17 @@ A course is trusted or untrusted, never both: the server refuses to start (exit 
 
 Realpath cannot see a bind mount. Compose mounts `SCHOOL_COURSE_DIR` at `/course`, which is trusted, and, unless `SCHOOL_LIBRARY_DIR` is set, at `/library` as well, so `/library` is the trusted course under a second name. Every check above is therefore also made by filesystem identity, the `(st_dev, st_ino)` pair stat gives. For each untrusted course folder and each trusted root (a trusted course, a mount, the web folder), School collects the identity of the folder and of every ancestor that exists. It refuses at start (exit 2) when either folder's identity is among the other's, saying the two are the same folder under two names or that one holds the other, and naming both variables and folders. With compose's defaults, `SCHOOL_UNTRUSTED_COURSES=guest=/library` is refused; set `SCHOOL_LIBRARY_DIR` to a folder that does not hold the course. Inodes are read as exact integers (`bigint`), so none is rounded.
 
-Part of a trusted folder mounted elsewhere is caught too (flyingrobots/school#298). At a bind mount's root, `..` leads into the container's tree, not the tree the folder came from, so the ancestors alone cannot show that `/library` is a trusted course's `reference/`. When `SCHOOL_UNTRUSTED_COURSES` is set, School therefore walks every folder below each trusted course, mount and the web folder at start, never following a symlink, and refuses (exit 2) an untrusted course whose folder or any ancestor has the identity of one of them. The refusal names the untrusted folder, the trusted root and the folder inside it. Symlinks are not followed because the server never serves through a symlink that leaves the folder it serves. A trusted course, mount or web folder holding more than 10,000 folders is refused, naming it and the cap, rather than walked; the message says to unset `SCHOOL_UNTRUSTED_COURSES` or point the variable at a folder holding fewer. A course holds far fewer, and the walk stays quick: 0.4 ms for the example course, 3 ms for a course of 2,000 reference files in 100 folders, and about 250 ms at the cap. With no untrusted course, nothing is walked.
+Part of a trusted folder mounted elsewhere is caught too (flyingrobots/school#298). At a bind mount's root, `..` leads into the container's tree, not the tree the folder came from, so the ancestors alone cannot show that `/library` is a trusted course's `reference/`. When `SCHOOL_UNTRUSTED_COURSES` is set, School therefore walks every folder and regular file below each trusted course, mount and the web folder at start, never following a symlink, and refuses (exit 2) an untrusted course whose folder or any ancestor has the identity of one of them. The refusal names the untrusted folder, the trusted root and the folder inside it. Symlinks are not followed because the server never serves through a symlink that leaves the folder it serves.
 
-The identity check misses three cases. It cannot see a mount made after School started. It cannot see an untrusted course's file bind-mounted inside a trusted folder, because only folders are walked. It cannot see one of an untrusted course's subfolders bind-mounted inside a trusted folder, because an untrusted course's own subfolders are not walked. Compose's defaults create none of these. Never bind-mount a file or subfolder of an untrusted course into a trusted course, a mount or the web folder.
+Part of an untrusted course mounted inside a trusted folder is caught as well (flyingrobots/school#315). School walks each untrusted course the same way, folders and regular files, and refuses (exit 2) when anything below it has the identity of anything below a trusted course, a mount or the web folder: one of its files or subfolders bind-mounted into a trusted folder, one of theirs bind-mounted into it, or a file hard-linked into both. The refusal names the untrusted course and its entry, and the trusted root and its entry. Two names for one file inside one course, or in two untrusted courses, keep one trust and are accepted. An entry School cannot list or stat is refused, naming it, rather than skipped, since what it hides could be such an alias.
+
+A course, mount or web folder holding more than 10,000 folders (the folder cap, as before files were walked) or more than 100,000 regular files (the file cap, counted apart) is refused, naming it and the cap it passed, rather than walked; the message says how to start (unset `SCHOOL_UNTRUSTED_COURSES`, point the variable at a folder holding fewer, or remove the untrusted course). A listed file is read with lstat, so a file swapped for a symlink after the walk listed it is read as the link and never followed. A course holds far fewer entries than either cap, and the walk stays quick. Measured on a Mac with an SSD, median of 30 starts after warm-up, on a quiet machine: 2.0 ms for a trusted course of 2,000 reference files in 100 folders when only folders were walked, 4.8 ms now that its files are read too, and 10 ms when the untrusted course also holds 2,000 files; one stat costs about 1.4 µs, so each 2,000-file course adds about 3 ms. At the file cap, a trusted course of 100,000 files in 1,000 folders took a median of 0.5 s over 10 starts, measured under heavy load (load average above 40). With no untrusted course, nothing is walked.
+
+The identity check misses one case: a mount made after School started, since the walk runs only at start. Compose's defaults create none. Never bind-mount anything into a course, a mount or the web folder while School runs.
 
 ### Fetching a course repository
 
-`fetchCommit` (`server/fetch-commit.ts`, RFC 7 §6) fetches one commit of a course repository into a new bare repository, `<staging>/repo.git`, and answers the commit's full hash. No route calls it yet; the install preview (RFC 7 task 7) will, with a staging folder under the course store. The URL and the server are hostile, so School checks the commit, then the URL, then the host's addresses, then the staging folder, and only then runs git. Table 1 lists the rules in that order, and the first rule broken gives the refusal. Any refusal deletes the staging folder, or never makes it.
+`fetchCommit` (`server/fetch-commit.ts`, RFC 7 §6) fetches one commit of a course repository into a new bare repository, `<staging>/repo.git`, and answers the commit's full hash. The [install preview](#previewing-an-install) calls it with a staging folder under the course store. The URL and the server are hostile, so School checks the commit, then the URL, then the host's addresses, then the staging folder, and only then runs git. Table 2 lists the rules in that order, and the first rule broken gives the refusal. Any refusal deletes the staging folder, or never makes it.
 
 | Rule | Refused with |
 | --- | --- |
@@ -693,11 +925,51 @@ The identity check misses three cases. It cannot see a mount made after School s
 | Each git process finishes within 60 seconds. The fetched repository stays within 64 MiB on disk: School measures it every 100 ms while git runs and again when git ends (RFC 7 Table 6.2). Passing either limit kills git's whole process group | `timeout`, `too-large` |
 | git fetches the commit, and the object is a commit, not a tree or blob | `git-failed`, `not-a-commit` |
 
-_Table 1. What `fetchCommit` checks, in the order the code checks it. Every refusal carries a sentence naming what was refused._
+_Table 2. What `fetchCommit` checks, in the order the code checks it. Every refusal carries a sentence naming what was refused._
 
-git is pinned to the addresses School checked. `http.curloptResolve=HOST:443:ADDRESS[,ADDRESS]` hands them to libcurl, so git never looks the host up again, and a second answer from DNS (rebinding) is never used. Only a plain host name can be pinned this way: libcurl reads a name starting with `-` as "remove this entry", so Table 1 refuses such a name before any lookup. Redirects are not followed (`http.followRedirects=false`), because a redirect could lead to a host or port the pin does not cover. git runs with a fresh environment: no system or global configuration, `HOME` set to the staging folder (so no `.netrc`), `GIT_TERMINAL_PROMPT=0`, no askpass, an empty `credential.helper`, an empty `http.proxy` (which also overrides a proxy in the environment), `core.hooksPath=/dev/null`, `transfer.fsckObjects`, no submodules, and `git init --bare --template=`. The bare repository is made first. Every later git command, `ls-remote` included, names that repository with `--git-dir` and starts in it, and `GIT_CEILING_DIRECTORIES` stops git looking above the staging folder. So a git repository around the course store adds no configuration, such as a header, a URL rewrite or a proxy. The fetch is `git fetch --depth=1 --no-tags --no-recurse-submodules <url> <hash>`, so the repository holds that one commit and nothing is checked out. `refs/heads/course` then points at the commit, so nothing prunes it before it is read. When git exits, School kills its process group, so no helper it started outlives it. A host that will not serve a commit by its hash fails as `git-failed`, with git's own message.
+git is pinned to the addresses School checked. `http.curloptResolve=HOST:443:ADDRESS[,ADDRESS]` hands them to libcurl, so git never looks the host up again, and a second answer from DNS (rebinding) is never used. Only a plain host name can be pinned this way: libcurl reads a name starting with `-` as "remove this entry", so Table 2 refuses such a name before any lookup. Redirects are not followed (`http.followRedirects=false`), because a redirect could lead to a host or port the pin does not cover. git runs with a fresh environment: no system or global configuration, `HOME` set to the staging folder (so no `.netrc`), `GIT_TERMINAL_PROMPT=0`, no askpass, an empty `credential.helper`, an empty `http.proxy` (which also overrides a proxy in the environment), `core.hooksPath=/dev/null`, `transfer.fsckObjects`, no submodules, and `git init --bare --template=`. The bare repository is made first. Every later git command, `ls-remote` included, names that repository with `--git-dir` and starts in it, and `GIT_CEILING_DIRECTORIES` stops git looking above the staging folder. So a git repository around the course store adds no configuration, such as a header, a URL rewrite or a proxy. The fetch is `git fetch --depth=1 --no-tags --no-recurse-submodules <url> <hash>`, so the repository holds that one commit and nothing is checked out. `refs/heads/course` then points at the commit, so nothing prunes it before it is read. When git exits, School kills its process group, so no helper it started outlives it. A host that will not serve a commit by its hash fails as `git-failed`, with git's own message.
 
 The request names only the URL, the commit and the staging folder. The git program, the network (resolver, address check, ports, CA file) and the limits are a separate second argument, `FetchTesting`. Only tests pass it, to reach a local server, and no route may build it from a client's input.
+
+### Previewing an install
+
+`POST /api/installs/preview` (`server/install-preview.ts`, RFC 7 §4, task 7) is the first half of installing a course from a repository: it shows the learner what a commit holds before anything is installed. Its body is exactly `{"url": ..., "commit": ...}`, two strings; any other field is refused (400), so nothing in a request can reach `FetchTesting`, which the route never passes. Like every `POST /api/*` it needs a JSON body and an allowed `Host`, and it is also refused (403) when `Sec-Fetch-Site` is present and is anything but `same-origin`, so only School's own pages can make School fetch a URL (RFC 7 §8); that answer is `{"status": "forbidden", "error": ...}`. If the store or the record fails rather than the course being refused, it answers 500 `{"status": "failed", "error": ...}` without the cause, which goes to School's log, and the preview's folder is deleted. The sweep never runs on a `staging/` that is not a real folder (a symlink, say). Without a [course store](#configuration) it answers 503: `Installing courses needs a course store. It is set with SCHOOL_COURSE_STORE, described in Configuration.`
+
+The preview works in a new folder, `<SCHOOL_COURSE_STORE>/staging/<preview id>/`:
+
+1. `fetchCommit` fetches the commit into `repo.git` ([fetching a course repository](#fetching-a-course-repository)).
+2. `extractCommit` (`server/extract-tree.ts`, RFC 7 task 5) reads that commit's tree and writes only `course.json`, `lessons/*.json` and `reference/**` into `course/`, refusing symlinks, submodules, LFS pointers, unsafe or colliding names and anything over RFC 7 Table 6.2's limits. `repo.git` is then deleted.
+3. `checkCourse` (`server/check-course.ts`) loads `course/` as `school check` does.
+
+A refusal at any stage deletes the preview's folder and answers 422. This one is the example course (`.agents/skills/school/example`) with its first quiz given no correct choice, as PREVIEW-4 checks it:
+
+```json
+{ "status": "refused", "stage": "check", "reason": "invalid", "path": "0001-places-worth-twice.json",
+  "message": "0001-places-worth-twice.json > places-worth-twice > places-practice > places-q-worth: exactly one choice must be correct" }
+```
+
+`stage` is `fetch`, `extract` or `check`. `reason` is the fetch's reason (Table 2), the extraction's (`unsafe-name`, `case-collision`, `symlink`, `submodule`, `lfs-pointer`, `too-many-files`, `file-too-large`, `total-too-large`, `path-too-long`, `too-deep`, `not-a-commit`, `bad-destination`, `timeout`, `git-failed`), or `invalid` for the check. `path` is the tree path or course file it concerns, or null. `message` is the stage's own sentence, git's error output included for `git-failed`, with any path inside the store made relative to the course. It is text from the server and from git, and a client shows it as text, never as HTML.
+
+A course that passes answers 200. This is the example course as PREVIEW-1 and PREVIEW-12 check it, with progress already under its name; the URL is illustrative, and the preview id and hash are shortened:
+
+```json
+{ "status": "ok", "preview": "6f1c…", "expires": "2026-11-26T11:00:00.000Z",
+  "url": "https://github.com/flyingrobots/counting-in-binary.git", "commit": "3a9e…",
+  "course": { "title": "Counting in Binary", "summary": "How two symbols are enough to count anything, and how to read a binary number.",
+              "author": "The School maintainers", "license": "Apache-2.0", "format": 1,
+              "lessons": [
+                { "file": "0001-places-worth-twice.json", "id": "places-worth-twice", "title": "Places worth twice", "quizzes": 2, "explains": 1 },
+                { "file": "0002-adding-with-carries.json", "id": "adding-with-carries", "title": "Adding with carries", "quizzes": 2, "explains": 1 }],
+              "quizzes": 3, "explains": 2 },
+  "name": { "suggested": "counting-in-binary", "taken": null,
+            "progress": { "encounters": 1, "answers": 1, "explanations": 0, "views": 0 } } }
+```
+
+Each lesson's `quizzes` counts the quizzes it shows; the course's `quizzes` counts distinct quizzes, so one lesson reusing another's quiz through `ref` adds none.
+
+`commit` is always the full hash, a branch or tag resolved once. `name.suggested` follows RFC 7 §5.2: the URL's last path segment, percent-decoded and without `.git`, lowercased, with each run of other characters made one hyphen and none at either end. When that is empty or a name School's routes reserve, the course's title is used the same way, and failing both, `course`. `name.taken` is `configured` when a configured course has the name, `installed` when a current install has it (`school.installed_courses()`), and otherwise null. `name.progress` is what the record already holds under the name (`school.course_progress`, [the learning record](#the-learning-record)), or null when it holds nothing; a course removed earlier, or one that was configured before, keeps its progress under its name.
+
+The preview reads the record and writes nothing to it, and writes nothing in the store outside `staging/`. A good preview stays in its folder as `course/` and `preview.json` (the URL, the full commit and `expires`), for the install to move into `courses/`. Nothing installs it yet (RFC 7 task 8). A preview is deleted once `expires`, an hour after it was made, has passed: by a sweep School runs every ten minutes and before each new preview. A folder with no `preview.json`, from a preview still running or one cut short, is deleted an hour after it last changed. Every preview is deleted when School starts.
 
 | Defect | Effect | Issue |
 | --- | --- | --- |
@@ -710,21 +982,22 @@ The request names only the URL, the commit and the staging folder. The git progr
 | Variable | Program | Meaning | Default |
 | --- | --- | --- | --- |
 | `SCHOOL_COURSES` | Server | `name=path` pairs, one per course | none |
-| `SCHOOL_UNTRUSTED_COURSES` | Server | `name=path` pairs, one per course served in safe mode: its files are sandboxed ([trust](#trust-and-known-defects)). A name or folder also trusted is refused | none |
+| `SCHOOL_UNTRUSTED_COURSES` | Server | `name=path` pairs, one per course served in safe mode: its files are sandboxed ([trust](#trust-and-known-defects)). A name or folder also trusted is refused, and so is a course sharing a file or folder with a trusted one by device and inode; one holding more than 10,000 folders or 100,000 files is refused rather than walked | none |
 | `SCHOOL_COURSE` | Server | One unnamed course, named after its folder | none; `/course` under compose, set there by `SCHOOL_COMPOSE_COURSE`, which may be empty |
 | `SCHOOL_STATE` | Server | Learner state; must not be inside a course | `state/` |
-| `SCHOOL_COURSE_STORE` | Server | The course store (RFC 7 §5.1): the folder installed courses will live in, and nothing else. Nothing installs into it yet. Empty means no store, so installing is off. Refused at start (exit 2, naming both paths) when it is, holds or sits inside a course, `SCHOOL_STATE`, `DB_PATH`, a PGlite record, a mount, `SCHOOL_WEB` or the framework folder (`SCHOOL_ROOT`, which holds the server source), and when the path exists but is not a folder, compared on real paths and by device and inode, as for [untrusted courses](#trust-and-known-defects) | none; `/store` under compose, the named volume `course-store`; compose reads it from `SCHOOL_COMPOSE_COURSE_STORE`, so a host export of `SCHOOL_COURSE_STORE` never reaches the container |
+| `SCHOOL_COURSE_STORE` | Server | The course store (RFC 7 §5.1): the folder installed courses live in, and nothing else. School serves each current install from `courses/<install id>/` in it ([the course list](#the-course-list)); [Install previews](#previewing-an-install) are staged in its `staging/`, which start empties; nothing writes into `courses/` yet. Empty means no store, so installing is off and a preview is a 503. Refused at start (exit 2, naming both paths) when it is, holds or sits inside a course, `SCHOOL_STATE`, `DB_PATH`, a PGlite record, a mount, `SCHOOL_WEB` or the framework folder (`SCHOOL_ROOT`, which holds the server source), and when the path exists but is not a folder, compared on real paths and by device and inode, as for [untrusted courses](#trust-and-known-defects) | none; `/store` under compose, the named volume `course-store`; compose reads it from `SCHOOL_COMPOSE_COURSE_STORE`, so a host export of `SCHOOL_COURSE_STORE` never reaches the container |
 | `SCHOOL_SKILL` | Server | The `school` skill an authoring agent is given ([the pinned skill](#the-pinned-skill)). Empty means none, so authoring is off. Never a refusal to start: a missing or unfit folder turns authoring off with the reason | `<SCHOOL_ROOT>/.agents/skills/school`; `/framework/skills/school` under compose, the checkout's skill mounted read-only; compose reads it from `SCHOOL_COMPOSE_SKILL`, so a host export of `SCHOOL_SKILL` never reaches the container |
 | `SCHOOL_SKILL_DOCS` | Server | The folder holding the references the skill links, `course-format/` and `voice/` | `<SCHOOL_ROOT>/docs/topics`; `/framework/docs` under compose, set there with no variable |
-| `SCHOOL_DATABASE_URL` | Server | The record: `postgres://school_app:password@host:port/db` (`Bun.SQL`; `school_app`'s own login, refused if it fails [the login check](#the-login-check)) or `pglite:<dir>` (PGlite on disk, not inside a course) | none: required |
+| `SCHOOL_SKILL` | Server | The `school` skill an authoring agent is given ([the pinned skill](#the-pinned-skill)). Empty means none, so authoring is off. Never a refusal to start: a missing or unfit folder turns authoring off with the reason | `<SCHOOL_ROOT>/.agents/skills/school`; `/framework/skills/school` under compose, the checkout's skill mounted read-only; compose reads it from `SCHOOL_COMPOSE_SKILL`, so a host export of `SCHOOL_SKILL` never reaches the container || `SCHOOL_DATABASE_URL` | Server | The record: `postgres://school_app:password@host:port/db` (`Bun.SQL`; `school_app`'s own login, refused if it fails [the login check](#the-login-check)) or `pglite:<dir>` (PGlite on disk, not inside a course) | none: required |
 | `SCHOOL_DATABASE_PASSWORD`, `SCHOOL_DATABASE_PASSWORD_FILE` | Server | `school_app`'s password, for a `SCHOOL_DATABASE_URL` that names none; the file wins. Compose gives the file | none |
 | `SCHOOL_MIGRATE_URL` | Migrate job | The owner's URL: a role that can create roles, in practice the superuser | none: required |
 | `SCHOOL_MIGRATE_PASSWORD`, `SCHOOL_MIGRATE_PASSWORD_FILE` | Migrate job | The owner's password, for a `SCHOOL_MIGRATE_URL` that names none; the file wins. Compose gives the file | none |
 | `SCHOOL_APP_PASSWORD`, `SCHOOL_APP_PASSWORD_FILE` | Migrate job | The password the job gives `school_app`, at least 20 letters and digits; the same one the server logs in with. The file wins | none: required |
 | `DB_PATH` | Server | The old SQLite record, only read: startup refuses while it holds learner work | `<SCHOOL_STATE>/progress.db` |
-| `SCHOOL_MOUNTS` | Server | `name=path` pairs served read-only, never sandboxed; one over an untrusted course's folder is refused; with `SCHOOL_UNTRUSTED_COURSES` set, a mount holding more than 10,000 folders is refused rather than walked | none |
-| `SCHOOL_WEB` | Server | The built web app; a folder over an untrusted course's is refused; with `SCHOOL_UNTRUSTED_COURSES` set, a folder holding more than 10,000 folders is refused rather than walked | `web/dist` |
+| `SCHOOL_MOUNTS` | Server | `name=path` pairs served read-only, never sandboxed; one over an untrusted course's folder is refused; with `SCHOOL_UNTRUSTED_COURSES` set, a mount holding more than 10,000 folders or 100,000 files is refused rather than walked | none |
+| `SCHOOL_WEB` | Server | The built web app; a folder over an untrusted course's is refused; with `SCHOOL_UNTRUSTED_COURSES` set, a folder holding more than 10,000 folders or 100,000 files is refused rather than walked | `web/dist` |
 | `HOST`, `PORT` | Server | Listen address | `127.0.0.1:4747` |
+| `SCHOOL_TEST_CLOCK` | Server | For tests only: an instant with a zone (`2026-01-03T10:00:00Z`) the server reads as now for everything it records and measures, with a warning at startup. Refused (exit 2) unless `SCHOOL_DATABASE_URL` is `pglite:`, or when it is not an instant | none: the system clock |
 | `SCHOOL_ALLOWED_HOSTS` | Server | Host names answered besides `127.0.0.1`, `localhost`, `::1` and `HOST`, comma-separated; the tailnet name | none |
 | `SCHOOL_BRIDGE_URL`, `SCHOOL_BRIDGE_TOKEN` | Server | Override the saved bridge settings; `SCHOOL_BRIDGE_TOKEN_FILE`, which compose gives, wins over the token | none |
 | `SCHOOL_BACKUP_INTERVAL_SECONDS` | `backup` service | Seconds between dumps; the first is taken at start | `21600` |
