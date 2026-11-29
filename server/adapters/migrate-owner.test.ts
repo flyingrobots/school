@@ -5,8 +5,9 @@
 // On the real Postgres server the Bun.SQL tests use (SCHOOL_TEST_POSTGRES_URL, a superuser URL);
 // skipped without it, and CI fails a run that skips it (server/testing/postgres-gate.ts).
 //
-// Roles are cluster-wide, so these tests never touch the real school_owner's attributes: each runs
-// the job with `owner` set to a role name of its own, which it drops.
+// Roles are cluster-wide, so every test but the last leaves the real school_owner alone: each runs
+// the job with `owner` set to a role name of its own, which it drops. The last pins the default
+// owner, so it changes the real school_owner and restores it in `finally`.
 import { describe, expect, test } from "bun:test";
 import { scratchPostgres, TEST_APP_PASSWORD, TEST_POSTGRES_URL as URL_ } from "../testing/postgres.ts";
 import { migrateRecord } from "./database.ts";
@@ -104,6 +105,24 @@ describe.skipIf(URL_ === undefined)("Bun.SQL: the migrate job forces school_owne
       await admin.unsafe(`DROP ROLE IF EXISTS ${owner}`);
     }
   }, SLOW);
+
+  // Roles are cluster-wide and the job's lock covers one database, so jobs on two databases can both
+  // find the owner wrong and alter its one catalog row at once: the loser meets "tuple concurrently
+  // updated", retries, and then finds the owner correct.
+  test("jobs on several databases at once, with an owner made SUPERUSER LOGIN, all succeed and leave it with neither", async () => {
+    const owner = ownerName();
+    const admin = track(new Bun.SQL(URL_!, { max: 1 }));
+    const urls: string[] = [];
+    for (let i = 0; i < 4; i++) urls.push(await database()); // one at a time: CREATE DATABASE copies template1
+    try {
+      await admin.unsafe(`CREATE ROLE ${owner} SUPERUSER LOGIN CREATEROLE CREATEDB REPLICATION BYPASSRLS`);
+      const results = await Promise.allSettled(urls.map((u) => migrateRecord(u, TEST_APP_PASSWORD, undefined, owner)));
+      expect(results.map((r) => r.status === "rejected" ? String(r.reason) : "ok")).toEqual(urls.map(() => "ok"));
+      expect((await read(admin, owner))?.attributes).toEqual(NONE);
+    } finally {
+      await admin.unsafe(`DROP ROLE IF EXISTS ${owner}`);
+    }
+  }, SLOW * 2);
 
   // Every other test names its own owner, so none would notice the default changing. This one runs
   // the job as the server runs it, with no owner argument, against the real school_owner (OWNER in
