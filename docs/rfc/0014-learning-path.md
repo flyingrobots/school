@@ -4,7 +4,7 @@ author: "Claude (Opus 5.5), agent-written at the maintainer's request. Not yet r
 created: 2026-11-28
 updated: 2026-11-29
 version: 0.3.1
-status: "Partly decided, on flyingrobots/school#433. The maintainer named the idea, Learning Path, on 2026-11-28, and on the same day decided Q1 (it replaces RFC 2 step 3), Q2 (explicit opt-in) and Q3 (ranking, with weights that School, the operator, the course and the learner can set). Q4 to Q10 remain open. v0.2.0 answered three external reviews of v0.1.0 (Appendix A); v0.3.0 records the decisions, adds weighted ranking (§5.5), and removes the wait for M5's study under ADR 10. Builds on flyingrobots/school at commit 6763d1c. v0.3.1 corrects three factual slips found while writing task 0's test plan (flyingrobots/school#447): a quiz id in Listing 5.5, Table 5.11's claim about started work, and §5.5's closing summary."
+status: "Partly decided, on flyingrobots/school#433. The maintainer named the idea, Learning Path, on 2026-11-28, and on the same day decided Q1 (it replaces RFC 2 step 3), Q2 (explicit opt-in) and Q3 (ranking, with weights that School, the operator, the course and the learner can set). Q4 to Q10 remain open. v0.2.0 answered three external reviews of v0.1.0 (Appendix A); v0.3.0 records the decisions, adds weighted ranking (§5.5), and removes the wait for M5's study under ADR 10. Builds on flyingrobots/school at commit 6763d1c. v0.3.1 corrects three factual slips found while writing task 0's test plan (flyingrobots/school#447): a quiz id in Listing 5.5, Table 5.11's claim about started work, and §5.5's closing summary. It also records three decisions made on 2026-11-29 by the maintainer's delegate on flyingrobots/school#450 (§11)."
 ---
 
 # RFC 14: Learning Path
@@ -336,9 +336,9 @@ _Table 5.10. The four layers of weights. The learner's choice is never overridde
 | --- | --- |
 | **Stay on one thread** | None: the layers below decide; with School's defaults, this is Table 5.9 |
 | **Follow the author's order** | `locality` 0, `authorOrder` 6, `unlocks` 0, `reach` 0 |
-| **Open up the most** | `locality` 1, `unlocks` 4, `reach` 6 |
+| **Open up the most** | `inProgress` 10, `locality` 0, `unlocks` 4, `reach` 4 |
 
-_Table 5.11. What a learner can choose. Presets are said in words, never as numbers (C6); every preset keeps `inProgress` at whatever the layers below set. With School's defaults below, started work still comes first under **Stay on one thread** and **Follow the author's order**, whose other weights sum to at most 6; under **Open up the most** they sum to 12, more than `inProgress`'s 8, so a Ready concept can outrank one in progress._
+_Table 5.11. What a learner can choose. Presets are said in words, never as numbers (C6). With School's defaults below, started work comes first under every preset: under **Stay on one thread** and **Follow the author's order** the other weights sum to at most 6, less than `inProgress`'s 8; **Open up the most** raises `inProgress` to 10 because its other weights, with School's `authorOrder` of 1, sum to 9. An operator or course `authorOrder` above 1 can still outweigh it under that preset._
 
 The weights are data, not a function anyone can supply. A course is hostile input (RFC 7), so it cannot run code in School. And every choice must be explainable in words (C5), which a fixed set of features allows: the reason names the feature that contributed most to the winning score ("Picked because it builds on *What counts*, which you just reached"). A new feature, or a new kind of preset, is a new policy version, `path/v2`, so a plan always says which rules made it. The plan records the resolved weights and the layer each came from (§5.7).
 
@@ -349,7 +349,7 @@ A plan has three parts, filled in this order, under `path/v1`'s session size: at
 | Part | Holds |
 | --- | --- |
 | Review | Due review's items at `at`, at most `REVIEW_LIMIT` (3), leaving out every quiz the plan's concepts own |
-| Remediation | At most one met concept that was met by testing out and has a weak quiz not yet settled again: its teaching, unfolded, with its quizzes |
+| Remediation | At most one concept that skipped its teaching, either met by testing out (§5.8) or served folded and not yet met, with a weak quiz now due: its teaching, unfolded, with its quizzes |
 | New concepts | The top of the ranked frontier, within the session size |
 
 _Table 5.12. The parts of a plan. Two sources of work, one that acquires knowledge and one that keeps it, are reconciled in one ordered plan; the counts are `path/v1`'s and a later policy may change them._
@@ -419,7 +419,7 @@ A learner who already knows a concept can show it, but only if they choose to. v
 | --- | --- | --- |
 | Default: teaching shown, then quizzes | The page as written; answers as today | Met as in §5.3 |
 | Answer first, every quiz answered cleanly before opening the teaching | The concept was served folded, with `"probe": true` on its section in the snapshot | Met by testing out; the next session moves on |
-| Answer first, one quiz answered weakly | Folded, with `probe` | Not met; the concept is Waiting; due review brings the quiz back, and the next time the concept is planned its teaching comes unfolded |
+| Answer first, one quiz answered weakly | Folded, with `probe` | Not met; the concept is Waiting; once that quiz is due, the remediation part offers the concept's teaching, unfolded, with its quizzes (Table 5.12) |
 | Met by testing out, then a quiz missed on review | Met | The remediation slot offers its teaching, unfolded, with that quiz (Table 5.12) |
 
 _Table 5.15. Testing out. The fold is decided when the page is served, so it is in the snapshot and the record knows which answers came before any teaching (C1)._
@@ -432,7 +432,7 @@ Keeping block and choice ids preserves history, but it does not preserve meaning
 
 | Revision | Effect |
 | --- | --- |
-| A quiz is added to a met concept | The concept now has an idea the learner has not met, so it is In progress until that quiz is settled once. Its met dependents stay met; its unstarted dependents wait for that one quiz. The plan's reason says "new in this concept" |
+| A quiz is added to a met concept | The concept now has an idea the learner has not met, so it is In progress until that quiz is settled once. Its met dependents stay met; its unstarted dependents wait for that one quiz. The plan gives it the In progress reason, since its inputs cannot tell an added quiz from one not yet answered |
 | A quiz moves to another concept | Its history moves with its id; both concepts are re-derived |
 | A need is added to a met concept | Nothing: met depends only on the concept's own ideas |
 | A need is removed | Its dependents may become Ready sooner |
@@ -640,6 +640,8 @@ In short: the direction, the opt-in and the ranking are decided; the rest are sm
 ## 11. Decision
 
 Partly decided, on 2026-11-28, by the maintainer. Q1: a learning path replaces RFC 2 step 3, and RFC 2 says so. Q2: courses opt in explicitly. Q3: the frontier is ranked by a weighted score whose weights School, the operator, the course and the learner can each set, which the maintainer proposed in answer to the ranking question. [ADR 10](../adr/0010-no-evidence-gates.md) removed v0.2.0's wait for M5's study, so the tasks in §7 can be filed now. Q4 to Q10 are open. The decisions are recorded on flyingrobots/school#433.
+
+On 2026-11-29 the maintainer's delegate decided three points found while writing task 0's test plan, recorded on flyingrobots/school#450. First, a concept with a quiz added (Table 5.16) gets the In progress reason, not "new in this concept", which the scheduler's inputs cannot derive. Second, a concept tested out with a weak answer gets its teaching through the remediation part once that quiz is due (Tables 5.12 and 5.15), rather than "the next time it is planned", which a Waiting concept never is. Third, **Open up the most** sets `inProgress` 10, `locality` 0, `unlocks` 4 and `reach` 4 (Table 5.11), so it keeps started work first: Table 5.8's `inProgress` exists so work that can be finished now comes first, and a learner choosing breadth should not strand what they started.
 
 ## Appendix A: Review response
 
