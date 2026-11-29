@@ -266,7 +266,10 @@ describe("fetchCommit: refusals from the server, with staging deleted", () => {
     const r = request({ url: `https://${HOST}:${strict.port}/course.git`, network: network(strict.port!), commit: loose });
     // Oracle: in protocol v0 a want for an object no ref advertises is refused unless the server
     // advertises allow-tip-sha1-in-want or allow-reachable-sha1-in-want (gitprotocol-capabilities(5));
-    // git names the object it was refused, and School reports the refusal as git-failed (RFC 7 Table 6.1).
+    // git's client refuses it before sending the want, naming the object, and School reports the
+    // refusal as git-failed (RFC 7 Table 6.1). The message is git's (git 2.56.1); a git that words it
+    // otherwise fails this case loudly. The case below shows the same host serves a branch's commit,
+    // so this refusal is not a host that cannot serve at all: keep the two together.
     expect(await fetchCase(r)).toMatchObject({ ok: false, refusal: { reason: "git-failed", message: expect.stringContaining(`unadvertised object ${loose}`) } });
     expect(existsSync(r.staging)).toBe(false);
   });

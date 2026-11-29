@@ -72,12 +72,17 @@ export function serveHttps(tls: { cert: string; key: string }, handler: Handler,
 /** How the test host answers a want for an object no ref advertises. */
 export type Wants = {
   /**
-   * `true` (the default) lets a client ask for any object by hash (`uploadpack.allowAnySHA1InWant`),
-   * as GitHub does, so a commit no ref points at can still be fetched by its hash. `false` refuses
-   * such a want, as a host that speaks protocol v0 with git's stock upload-pack settings does: the
-   * server ignores the client's `Git-Protocol` header, so it answers in v0 and advertises neither
-   * `allow-tip-sha1-in-want` nor `allow-reachable-sha1-in-want`. (git's protocol v2 upload-pack
-   * accepts a want for any object whatever these settings say, so v2 cannot show a refusal.)
+   * `true` (the default) serves a want for any object by hash, as GitHub does, so a commit no ref
+   * points at can still be fetched by its hash. The host answers in protocol v2 when the client
+   * asks, and git's v2 upload-pack serves any object it has whatever `uploadpack.allowAnySHA1InWant`
+   * says (checked on git 2.56.1); the setting, also on, is what a v0 client would need.
+   *
+   * `false` is a host that speaks protocol v0 with git's stock upload-pack settings: it ignores the
+   * client's `Git-Protocol` header, so it answers in v0, and it advertises neither
+   * `allow-tip-sha1-in-want` nor `allow-reachable-sha1-in-want`. git's client then refuses to send
+   * a want for an object no ref advertises, before asking the host, with "Server does not allow
+   * request for unadvertised object". This option sets two things, the protocol and the setting:
+   * a case on this host always runs in v0, whatever the client asks for.
    */
   anyObject?: boolean;
 };
