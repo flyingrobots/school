@@ -75,6 +75,10 @@ Each lesson's card says how its quizzes are holding, under its progress, with on
 
 _Table 2. The words for each count of a lesson's `mastery`. Each number is a count of quizzes, never a percentage, a score or a strength._
 
+Issue flyingrobots/school#221 asked for "no number or percentage"; the card follows RFC 5 §4.7's own course page line, "2 of 3 quizzes holding · 1 ready for another look", decided on flyingrobots/school#369. A count of quizzes says how many, as the card's progress already does; what School never shows is the measure itself, a strength, score or percentage.
+
+The two lines can count a quiz differently. Progress counts the quizzes answered correctly in this lesson; the holding words count each quiz wherever it was answered in the course (RFC 5 §4.5), so a quiz that two lessons share can be holding on a card whose progress has not counted it (flyingrobots/school#438).
+
 The words come from `lessonHoldingWords` in `web/src/lib/holding.ts`, and the Badges from `HoldingBadges` in `web/src/components/holding-badges.tsx`; the home timeline shares both. They come from the server's counts each time the page loads, and nothing is kept in browser storage.
 
 In short: each card says, in four kinds of words, how its lesson's quizzes are holding now.
