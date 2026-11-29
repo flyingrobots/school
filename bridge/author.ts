@@ -28,7 +28,7 @@
 // The next agent is tried only before the first step: once the author has seen one agent at work,
 // its failure ends the request. Nothing here logs; the caller logs the attempts, which hold no
 // prompt, no file and no path: a refused attempt's error is the refusal's reason alone.
-import { chmodSync, closeSync, constants, fstatSync, lchmodSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, lchmodSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULT_LIMITS, folded, type Limits } from "../server/extract-tree.ts";
@@ -401,9 +401,11 @@ function collect(course: string, limits: AuthorLimits): Collected {
     if (rel.split("/").length - 1 > limits.depth) return refused("too-deep", rel, `the draft's ${rel} is more than ${limits.depth} folders deep`);
     if (files.length + 1 > limits.files) return refused("too-many-files", null, `the draft has more than ${limits.files} files`);
     // O_NOFOLLOW: a file swapped for a link since the lstat above is refused, not followed.
+    // O_NONBLOCK: one swapped for a named pipe opens at once and is refused below, rather than
+    // holding the bridge's one thread until something writes to it.
     let fd: number;
     try {
-      fd = openSync(abs, constants.O_RDONLY | constants.O_NOFOLLOW);
+      fd = openSync(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     } catch (e) {
       if (code(e) === "ELOOP") return refused("symlink", rel, `the draft's ${rel} could not be opened as a regular file`);
       return unreadable(rel);
@@ -413,9 +415,16 @@ function collect(course: string, limits: AuthorLimits): Collected {
       if (!f.isFile()) return refused("not-regular", rel, `the draft's ${rel} is not a regular file`);
       if (f.size > limits.fileBytes) return refused("file-too-large", rel, `the draft's ${rel} is larger than ${limits.fileBytes} bytes`);
       if (bytes + f.size > limits.totalBytes) return refused("total-too-large", null, `the draft holds more than ${limits.totalBytes} bytes in all`);
-      const data = new Uint8Array(readFileSync(fd));
-      bytes += data.length;
-      files.push({ path: rel, bytes: data });
+      // At most the size checked: a file something keeps writing to is read as it was then.
+      const data = new Uint8Array(f.size);
+      let got = 0;
+      while (got < f.size) {
+        const n = readSync(fd, data, got, f.size - got, got);
+        if (n === 0) break;
+        got += n;
+      }
+      bytes += got;
+      files.push({ path: rel, bytes: got === f.size ? data : data.subarray(0, got) });
       return null;
     } finally {
       closeSync(fd);
