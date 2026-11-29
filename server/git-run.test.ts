@@ -242,15 +242,22 @@ describe("running", () => {
     expect((e as GitRunError).kind).toBe("start-failed");
   });
 
+  // The limit can fall before the fake has started its child, when the machine is busy; then there
+  // is no child to look for, so the case runs again with a longer limit. It needs one run in which
+  // the child was started before the limit fell.
   test("a time limit stops git and its children, as a timeout", async () => {
-    const f = fakeGit();
-    writeFileSync(f.bin, `#!/bin/sh\nsh -c 'echo $$ > "${f.dir}/pid"; exec sleep 30' </dev/null >/dev/null 2>&1 &\nwhile [ ! -s "${f.dir}/pid" ]; do :; done\nsleep 30\n`);
-    const e = await runGit(spec(f.bin, { ms: 500 }), ["status"]).catch((x: unknown) => x);
-    expect((e as GitRunError).kind).toBe("timeout");
-    await until(() => existsSync(join(f.dir, "pid")) && readFileSync(join(f.dir, "pid"), "utf8").trim() !== "");
-    const pid = Number(readFileSync(join(f.dir, "pid"), "utf8"));
-    expect(await exited(pid)).toBe(true);
-  }, 15_000);
+    for (const ms of [500, 2000, 8000]) {
+      const f = fakeGit();
+      writeFileSync(f.bin, `#!/bin/sh\nsleep 30 </dev/null >/dev/null 2>&1 &\necho $! > "${f.dir}/pid.tmp" && mv "${f.dir}/pid.tmp" "${f.dir}/pid"\nsleep 30\n`);
+      const e = await runGit(spec(f.bin, { ms }), ["status"]).catch((x: unknown) => x);
+      expect((e as GitRunError).kind).toBe("timeout");
+      if (!existsSync(join(f.dir, "pid"))) continue;
+      const pid = Number(readFileSync(join(f.dir, "pid"), "utf8"));
+      expect(await exited(pid)).toBe(true);
+      return;
+    }
+    throw new Error("the fake git never started its child within 8 s");
+  }, 30_000);
 
   test("stderr is kept to 4096 bytes by default", async () => {
     const f = fakeGit();
