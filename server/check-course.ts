@@ -9,8 +9,9 @@
 //
 // Output is JSON Lines on stdout and stderr alike, each line naming its schema in
 // server/schemas/check/ (flyingrobots/school#120's rules, as for the migrate job): `start`, then
-// `manifest` (what course.json declares beyond its title; --human lists it after the lessons instead), then
-// `done` with the lessons it found, or one `error` line on stderr. The loader stops at the first
+// `manifest` (what course.json declares beyond its title; --human lists it after the lessons instead), then,
+// for a course that opts into the learning path (RFC 14), `path` with its concepts and a `warning` or `note`
+// for each finding that does not refuse it (exit 0 all the same), then `done` with the lessons it found, or one `error` line on stderr. The loader stops at the first
 // problem, so that is the one reported. `--human` prints prose instead. Exit codes: 0 School would
 // serve the course, 1 it would refuse it (or the check failed), 2 a bad argument or no such folder.
 import { existsSync, readdirSync, statSync } from "node:fs";
@@ -19,11 +20,12 @@ import { z } from "zod";
 import { BlockError, loadLibrary, quizIds, type Block } from "./blocks.ts";
 import { CourseFileError, readCourseFile } from "./course-file.ts";
 import { jsonLines, loadSchemas } from "./jsonl.ts";
-import type { LearningPath } from "./learning-path.ts";
+import { checkLearningPath, PathError, type LearningPath } from "./learning-path.ts";
 
 const KIND = "school.check";
 const schemas = loadSchemas(join(import.meta.dir, "schemas", "check"));
 const ids = { help: `${KIND}.help`, schema: `${KIND}.schema`, start: `${KIND}.start`, manifest: `${KIND}.manifest`, done: `${KIND}.done`,
+  path: `${KIND}.path`, warning: `${KIND}.warning`, note: `${KIND}.note`,
   invalid: `${KIND}.error.invalid`, usage: `${KIND}.error.usage`, failed: `${KIND}.error.failed` };
 
 const USAGE = "bun check-course.ts <folder> [--human] | --help | --schema";
@@ -65,6 +67,9 @@ const Start = z.object({ folder: z.string() });
 const Done = z.object({ title: z.string().nullable(), quizzes: z.number(), explains: z.number(),
   lessons: z.array(z.object({ file: z.string(), title: z.string(), quizzes: z.number(), explains: z.number() })) });
 const Refusal = z.object({ error: z.string(), file: z.string().nullish(), message: z.string() });
+const PathLine = z.object({ version: z.number(), weights: z.record(z.string(), z.number()),
+  concepts: z.array(z.object({ id: z.string(), title: z.string(), file: z.string(), needs: z.array(z.string()), quizzes: z.array(z.string()) })) });
+const Finding = z.object({ rule: z.number(), file: z.string(), message: z.string() });
 
 function prose(line: Record<string, unknown>): string {
   switch (Envelope.parse(line)._schema.id) {
@@ -81,6 +86,20 @@ function prose(line: Record<string, unknown>): string {
       return `schema ${l.id} ${l.version}\n${JSON.stringify(l.schema, null, 2)}`;
     }
     case ids.start: return `checking ${Start.parse(line).folder}`;
+    case ids.path: {
+      const l = PathLine.parse(line);
+      const weights = Object.entries(l.weights).map(([k, v]) => `${k}=${v}`).join(", ");
+      return [`learning path version ${l.version}: ${plural(l.concepts.length, "concept")}${weights === "" ? "" : `; weights ${weights}`}`,
+        ...l.concepts.map((c) => `  ${c.id}  ${c.title}  (${c.file}; needs ${c.needs.length === 0 ? "nothing" : c.needs.join(", ")}; ${plural(c.quizzes.length, "quiz", "quizzes")})`)].join("\n");
+    }
+    case ids.warning: {
+      const l = Finding.parse(line);
+      return `warning (rule ${l.rule}) in ${l.file}: ${l.message}`;
+    }
+    case ids.note: {
+      const l = Finding.parse(line);
+      return `note (rule ${l.rule}) in ${l.file}: ${l.message}`;
+    }
     case ids.done: {
       const l = Done.parse(line);
       return [`ok: ${l.title ?? "(no title declared)"}, ${plural(l.lessons.length, "lesson")}, ${plural(l.quizzes, "quiz", "quizzes")}, ${plural(l.explains, "explain block")}`,
@@ -122,18 +141,20 @@ export function checkCourse(folder: string): CourseCheck {
   // The same files, in the same order, that loadLibrary reads.
   const files = existsSync(lessonsDir) ? readdirSync(lessonsDir).filter((f) => f.endsWith(".json")).sort() : [];
   try {
-    const { title, summary, author, license, format } = readCourseFile(folder);
+    const { title, summary, author, license, format, learningPath } = readCourseFile(folder);
     const library = loadLibrary(lessonsDir);
+    const path = checkLearningPath(library, learningPath);
     const lessons: Lesson[] = library.pages.map((p, i) => ({
       file: files[i]!, id: p.id, title: p.type === "page" ? p.title : p.id, quizzes: quizIds(p).size, explains: explainIds(p).size,
     }));
     const all = [...library.byId.values()];
     return { ok: true, folder, title, lessons, quizzes: all.filter((b) => b.type === "quiz").length,
-      explains: all.filter((b) => b.type === "explain").length, manifest: { summary, author, license, format } };
+      explains: all.filter((b) => b.type === "explain").length, manifest: { summary, author, license, format }, ...(path === null ? {} : { path }) };
   } catch (e) {
     if (!(e instanceof BlockError) && !(e instanceof CourseFileError)) throw e;
     // A lesson's problem starts with its file name; one that spans files (an unknown ref, a cycle) names none.
-    const file = e instanceof CourseFileError ? "course.json" : files.find((f) => e.message.startsWith(`${f}:`) || e.message.startsWith(`${f} >`)) ?? null;
+    // A learning path's refusal says which file it is in.
+    const file = e instanceof CourseFileError ? "course.json" : e instanceof PathError ? e.file : files.find((f) => e.message.startsWith(`${f}:`) || e.message.startsWith(`${f} >`)) ?? null;
     return { ok: false, folder, file, message: e.message };
   }
 }
@@ -180,6 +201,14 @@ function main() {
   }
   declared = r.manifest;
   if (!human) out.emit("stdout", ids.manifest, { event: "manifest", ...declared });
+  if (r.path !== undefined) {
+    const { version, weights, concepts, findings } = r.path;
+    out.emit("stdout", ids.path, { event: "path", version, weights, concepts });
+    // Warnings first, then notes, each in the order the check found them.
+    for (const severity of ["warning", "note"] as const) {
+      for (const f of findings.filter((x) => x.severity === severity)) out.emit("stdout", ids[severity], { event: severity, rule: f.rule, file: f.file, id: f.id, message: f.message });
+    }
+  }
   out.emit("stdout", ids.done, { event: "done", ok: true, folder: r.folder, title: r.title, lessons: r.lessons, quizzes: r.quizzes, explains: r.explains });
   process.exit(0);
 }

@@ -161,4 +161,57 @@ describe("school check", () => {
     expect(r.stdout).toContain("Bells");
     expect(r.stdout).toContain("1 lesson");
   });
+
+  // RFC 14 §5.2 (flyingrobots/school#448): an opted-in course's path, warnings and notes.
+  const pathCourse = () => {
+    const section = (id: string, needs: string[] | undefined, children: unknown[]) => ({ type: "section", id, title: `Concept ${id}`, ...(needs === undefined ? {} : { needs }), children });
+    return course({ course: JSON.stringify({ title: "Paths", learningPath: { version: 1, weights: { reach: 5 } } }), lessons: {
+      "0001.json": page("p", [
+        section("intro", undefined, [{ type: "prose", id: "hello", html: "<p>Hello.</p>" }]),
+        section("a", [], [quiz("a-q")]),
+        section("b", ["a"], [quiz("b-q")]),
+        section("c", ["a", "b"], [quiz("c-q")]),
+      ]),
+    } });
+  };
+
+  test("PATHFMT-26: an opted-in course prints its path, then each warning and note, and exits 0", async () => {
+    const r = await run([pathCourse()]);
+    expect(r.code).toBe(0);
+    const { out } = lines(r);
+    expect(out.map((l) => l._schema.id)).toEqual(["school.check.start", "school.check.manifest", "school.check.path", "school.check.warning", "school.check.note", "school.check.done"]);
+    expect(out[2]).toMatchObject({ event: "path", version: 1, weights: { reach: 5 }, concepts: [
+      { id: "a", title: "Concept a", file: "0001.json", needs: [], quizzes: ["a-q"] },
+      { id: "b", title: "Concept b", file: "0001.json", needs: ["a"], quizzes: ["b-q"] },
+      { id: "c", title: "Concept c", file: "0001.json", needs: ["a", "b"], quizzes: ["c-q"] },
+    ] });
+    expect(out[3]).toMatchObject({ event: "warning", rule: 9, file: "0001.json", id: "c" });
+    expect(out[4]).toMatchObject({ event: "note", rule: 10, file: "0001.json", id: "intro" });
+  });
+
+  test("PATHFMT-27: --human prints the path, its warnings and its notes as prose", async () => {
+    const r = await run(["--human", pathCourse()]);
+    expect(r.code).toBe(0);
+    const text = r.stdout.trimEnd().split("\n");
+    expect(text.slice(1, 6)).toEqual([
+      "learning path version 1: 3 concepts; weights reach=5",
+      "  a  Concept a  (0001.json; needs nothing; 1 quiz)",
+      "  b  Concept b  (0001.json; needs a; 1 quiz)",
+      "  c  Concept c  (0001.json; needs a, b; 1 quiz)",
+      'warning (rule 9) in 0001.json: concept "c" needs "a", which its need "b" already needs',
+    ]);
+    expect(text[6]).toStartWith("note (rule 10) in 0001.json: section \"intro\" is not a concept");
+    expect(r.stdout).not.toContain("{");
+  });
+
+  test("PATHFMT-28: a refused path exits 1 with one error line naming the file", async () => {
+    const dir = course({ course: JSON.stringify({ title: "Paths", learningPath: { version: 1 } }), lessons: {
+      "0001.json": page("p", [{ type: "section", id: "a", title: "A", needs: ["nowhere"], children: [quiz("a-q")] }]) } });
+    const r = await run([dir]);
+    expect(r.code).toBe(1);
+    const { out, err } = lines(r);
+    expect(out.map((l) => l._schema.id)).toEqual(["school.check.start"]);
+    expect(err[0]).toMatchObject({ _schema: { id: "school.check.error.invalid" }, file: "0001.json" });
+    expect(String(err[0]!.message)).toContain('"nowhere"');
+  });
 });

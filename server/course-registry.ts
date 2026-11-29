@@ -29,6 +29,7 @@ import { lstatSync, readdirSync, readFileSync, type BigIntStats } from "node:fs"
 import { join } from "node:path";
 import { course, courseNames, type Config, type Course } from "./config.ts";
 import { CourseFileError, readCourseFile, type CourseFile } from "./course-file.ts";
+import type { LearningPathDecl } from "./learning-path.ts";
 import type { InstalledCourse } from "./core/model.ts";
 
 /** A course list School must not start with. */
@@ -36,8 +37,11 @@ export class RegistryError extends Error {}
 
 /** What a course declares about itself beyond its title, each null when it does not (flyingrobots/school#209). */
 export type Manifest = { summary: string | null; author: string | null; license: string | null; format: number | null };
-/** A course School serves: where its files are, its title and manifest, and where it came from. */
-export type ServedCourse = Course & { title: string; manifest: Manifest; source: "configured" | "installed" };
+/**
+ * A course School serves: where its files are, its title and manifest, where it came from, and its
+ * learning path's declaration (RFC 14), which its lessons are checked against on every load.
+ */
+export type ServedCourse = Course & { title: string; manifest: Manifest; source: "configured" | "installed"; learningPath: LearningPathDecl | null };
 /** An installed course School lists but does not serve, and why, in a sentence for a person. */
 export type UnavailableCourse = { name: string; title: string; trusted: boolean; manifest: Manifest; reason: string };
 export type Listed = { kind: "served"; course: ServedCourse } | { kind: "unavailable"; course: UnavailableCourse };
@@ -95,7 +99,7 @@ export function configuredCourses(config: Config): ServedCourse[] {
       if (e instanceof CourseFileError) throw new RegistryError(`course ${JSON.stringify(name)}: ${e.message}`);
       throw e;
     }
-    return { ...c, title: d.title ?? name, manifest: manifestOf(d), source: "configured" };
+    return { ...c, title: d.title ?? name, manifest: manifestOf(d), source: "configured", learningPath: d.learningPath };
   });
 }
 
@@ -256,7 +260,7 @@ export function courseRegistry(opts: { config: Config; configured: ServedCourse[
       }
       listed.push({ kind: "served", course: {
         name: row.course, root: folder, lessons: join(folder, "lessons"), reference: join(folder, "reference"), trusted: row.trusted,
-        title: row.title, manifest: manifestOf(v.file), source: "installed",
+        title: row.title, manifest: manifestOf(v.file), source: "installed", learningPath: v.file.learningPath,
       } });
     }
     listed.sort((a, b) => (a.course.name < b.course.name ? -1 : a.course.name > b.course.name ? 1 : 0));

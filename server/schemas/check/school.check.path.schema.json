@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "school.check.path/1.0.0",
+  "title": "Learning path",
+  "description": "On stdout, after manifest and before done, only for a course that opts into the learning path (RFC 14): the path's version, the weights course.json declares, and its concepts in the author's order.",
+  "type": "object",
+  "properties": {
+    "_schema": {
+      "type": "object",
+      "description": "The schema this line follows.",
+      "properties": {
+        "id": {
+          "const": "school.check.path"
+        },
+        "version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "kind": {
+      "const": "school.check",
+      "description": "The program that printed the line."
+    },
+    "event": {
+      "const": "path"
+    },
+    "run": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "One id per invocation, on every line it prints."
+    },
+    "at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+      "description": "When the line was printed, UTC."
+    },
+    "version": {
+      "const": 1,
+      "description": "The learning path contract's version, from course.json."
+    },
+    "weights": {
+      "type": "object",
+      "description": "The weights course.json declares, each a whole number from 0 to 10; a feature it does not set is absent.",
+      "properties": {
+        "inProgress": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "locality": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "authorOrder": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "unlocks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "reach": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        }
+      },
+      "additionalProperties": false
+    },
+    "concepts": {
+      "type": "array",
+      "description": "Each concept, in the author's order: lesson file order, then position as written.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string",
+            "description": "The lesson file it is written in."
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The concepts it needs, as written."
+          },
+          "quizzes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The quizzes written inside it, which it owns, in document order."
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "file",
+          "needs",
+          "quizzes"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "_schema",
+    "kind",
+    "event",
+    "run",
+    "at",
+    "version",
+    "weights",
+    "concepts"
+  ],
+  "additionalProperties": false
+}

@@ -60,15 +60,15 @@ describe("readCourseFile: the manifest", () => {
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
   test("MANIFEST-1: a course.json with a summary, author, license and format 1 gives each, trimmed", () => {
-    expect(readCourseFile(fresh(root, FULL))).toEqual(DECLARED);
+    expect(readCourseFile(fresh(root, FULL))).toEqual({ ...DECLARED, learningPath: null });
   });
 
   test("MANIFEST-2: a course.json with only a title declares nothing else", () => {
-    expect(readCourseFile(fresh(root, { title: "T" }))).toEqual({ title: "T", ...UNDECLARED });
+    expect(readCourseFile(fresh(root, { title: "T" }))).toEqual({ title: "T", ...UNDECLARED, learningPath: null });
   });
 
   test("MANIFEST-3: a course with no course.json declares nothing", () => {
-    expect(readCourseFile(courseDir(root, "none"))).toEqual({ title: null, ...UNDECLARED });
+    expect(readCourseFile(courseDir(root, "none"))).toEqual({ title: null, ...UNDECLARED, learningPath: null });
   });
 
   // Oracle: SPDX specification 2.3, Annex D (license expressions): AND, OR, WITH, parentheses, a

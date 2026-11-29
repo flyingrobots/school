@@ -59,6 +59,7 @@ A heading and its children. A section inside a section is a heading one level de
 | --- | --- | --- |
 | `title` | yes | String |
 | `children` | yes | Array of blocks or refs |
+| `needs` | no | Array of concept ids, each once; `[]` for none. Makes the section a **concept** of a course's [learning path](README.md#the-learning-path), and is refused in a course that does not declare `learningPath`. Only a section may have it |
 
 ```json
 {

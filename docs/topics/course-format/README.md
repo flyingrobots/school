@@ -47,6 +47,9 @@ Lines on stdout and stderr, each line naming its schema in `server/schemas/check
 | `school.check.schema` | stdout | `id`, `version`, `schema` | `--schema`, and `--help` after its help line |
 | `school.check.start` | stdout | `folder`, as an absolute path | First, once the arguments are accepted |
 | `school.check.manifest` | stdout | `summary`, `author`, `license` and `format`, each null when not declared | Just before `done`, on success; not printed with `--human` |
+| `school.check.path` | stdout | `version`, `weights` (as declared), `concepts` (each `id`, `title`, `file`, `needs`, `quizzes`, in the author's order) | After `manifest`, only for a course that opts into the [learning path](#the-learning-path) |
+| `school.check.warning` | stdout | `rule` (8 or 9), `file`, `id`, `message` | After `path`, once per warning; the exit code stays 0 |
+| `school.check.note` | stdout | `rule` (10), `file`, `id`, `message` | After the warnings, once per note; the exit code stays 0 |
 | `school.check.done` | stdout | `ok`, `folder`, `title` (null when none is declared), `lessons` (each `file`, `id`, `title`, `quizzes`, `explains`), and the course's `quizzes` and `explains` | Last, before exit 0 |
 | `school.check.error.invalid` | stderr | `error`, `code` (1), `file` (`course.json`, a lesson file, or null for a problem across files, such as an unknown ref), `message` | School would refuse the course |
 | `school.check.error.usage` | stderr | `error`, `code` (2), `message` | A bad argument or no such folder |
@@ -242,6 +245,7 @@ has no `course.json`, loads exactly as one did before they existed.
 | `author` | no | non-empty string | Who wrote it. Surrounding spaces are trimmed. |
 | `license` | no | SPDX license expression | The terms a learner, or anyone copying the course, may use it on, such as `MIT`, `MIT OR Apache-2.0` or `GPL-2.0-or-later WITH Classpath-exception-2.0`. Surrounding spaces are trimmed. Parentheses nest at most 32 deep; a deeper expression is refused like any other bad one. |
 | `format` | no | positive integer | The course format the course is written in. Today's, and the only one this School plays, is `1`. |
+| `learningPath` | no | object | Opts the course into the [learning path](#the-learning-path): `version` (`1`), and optionally `weights`. |
 
 The course's **name**, the `name` in `SCHOOL_COURSES=name=path`, stays its slug: it is what
 addresses carry (`/courses/aion`) and what the record stores. A course with no `course.json` is
@@ -283,12 +287,39 @@ so instead of serving it wrongly. This School plays format `1`. A course that de
 format is refused, naming both: `"format" is 2, but this School plays course format 1`. A course
 that declares no format is played as format `1`.
 
+### The learning path
+
+A course that declares `learningPath` is a graph of **concepts** (RFC 14, [§5.2](../../rfc/0014-learning-path.md#52-the-course-format)): each concept is a `section` that declares the concepts it [`needs`](blocks.md#section), `[]` for none. The course opts in as a whole, so a course without `learningPath` loads exactly as before, and School and `school check` hold an opted-in course to the rules below. Serving a path, ranking and planning come in later tasks of RFC 14; today the format is checked and nothing else changes.
+
+```json
+{ "title": "Back to School", "format": 1, "learningPath": { "version": 1, "weights": { "reach": 5 } } }
+```
+
+`version` is the learning path's version, `1`, separate from `format`. `weights` sets this course's weights for the path's ranking, any of `inProgress`, `locality`, `authorOrder`, `unlocks` and `reach`, each a whole number from 0 to 10; a feature it leaves out falls to School's default (RFC 14 §5.5). Any other version, feature or key, or a weight outside 0 to 10 or not a whole number, is refused like any other malformed key.
+
+| # | Rule | Severity |
+| --- | --- | --- |
+| 1 | A concept sits directly in a lesson's `page`, never inside another section, whether written there or placed by `ref` | Refused |
+| 2 | Every entry in `needs` is the id of a concept in the same course | Refused |
+| 3 | `needs` has no cycle; the refusal names it, as `needs cycle: a > c > b > a` | Refused |
+| 4 | Every concept has at least one quiz written inside it; one shown by `ref` belongs to its own concept | Refused |
+| 5 | Every quiz is written inside a concept, its **owner**; show it anywhere else with `ref` | Refused |
+| 6 | `needs` in a course without `learningPath`, naming the first such section; or `learningPath` with no concept | Refused |
+| 7 | At most 1,000 concepts and 10,000 `needs` entries in the course | Refused |
+| 8 | A concept shows, by `ref`, a quiz whose owner it does not need, directly or through its needs | Warned |
+| 9 | A need that another of the concept's needs already needs | Warned |
+| 10 | A section directly on a page that is not a concept: a learner on the path will not see it | Noted |
+
+_Table 3. What an opted-in course is held to (RFC 14 Table 5.2). Rules 1 to 7 are checked in order and the first broken one is reported, naming its file and id; warnings and notes leave `school check`'s exit code at 0._
+
+A refused path is refused like a broken lesson: `school check` exits 1, an install is refused, and a configured course whose lessons change to break the rules keeps serving its last valid set, with the reason in the log. `school check` lists the concepts on its `path` line, with the quizzes each owns, then each warning and note. The checks are in `server/learning-path.ts`.
+
 ### When the file is malformed
 
 `course.json` is checked with Zod (`server/course-file.ts`) when the server starts, and by
 `school check`. A file that is there but is not JSON, is not an object, has no `title`, has any
 key above that is empty, only spaces, or of the wrong type, has a `license` that is not an SPDX
-expression or names a license not on the list, declares a `format` other than `1`, or has any
+expression or names a license not on the list, declares a `format` other than `1`, has a malformed `learningPath`, or has any
 other key, stops the start with exit code 2 and a line naming the course, the file and the key.
 School does not start, so no course is half-loaded; `school check` exits 1 with the same message.
 For a course at `/courses/aion` whose `title` is `42`, the server prints:
