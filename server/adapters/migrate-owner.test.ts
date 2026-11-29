@@ -5,9 +5,9 @@
 // On the real Postgres server the Bun.SQL tests use (SCHOOL_TEST_POSTGRES_URL, a superuser URL);
 // skipped without it, and CI fails a run that skips it (server/testing/postgres-gate.ts).
 //
-// Roles are cluster-wide, so every test but the last leaves the real school_owner alone: each runs
-// the job with `owner` set to a role name of its own, which it drops. The last pins the default
-// owner, so it changes the real school_owner and restores it in `finally`.
+// Roles are cluster-wide, so every test but one leaves the real school_owner alone: each runs the job
+// with `owner` set to a role name of its own, which it drops. The one with no owner argument pins
+// the default owner, so it changes the real school_owner and restores it in `finally`.
 import { describe, expect, test } from "bun:test";
 import { scratchPostgres, TEST_APP_PASSWORD, TEST_POSTGRES_URL as URL_ } from "../testing/postgres.ts";
 import { migrateRecord } from "./database.ts";
@@ -108,7 +108,8 @@ describe.skipIf(URL_ === undefined)("Bun.SQL: the migrate job forces school_owne
 
   // Roles are cluster-wide and the job's lock covers one database, so jobs on two databases can both
   // find the owner wrong and alter its one catalog row at once: the loser meets "tuple concurrently
-  // updated", retries, and then finds the owner correct.
+  // updated", retries, and then finds the owner correct. The test checks the outcome only: it does not
+// observe whether the four jobs' updates collide.
   test("jobs on several databases at once, with an owner made SUPERUSER LOGIN, all succeed and leave it with neither", async () => {
     const owner = ownerName();
     const admin = track(new Bun.SQL(URL_!, { max: 1 }));

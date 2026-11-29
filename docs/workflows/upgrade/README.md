@@ -26,8 +26,9 @@ you have. Cached layers make that quick when nothing changed. A new checkout nev
 old image.
 
 1. `postgres` starts and reports healthy.
-2. `migrate`, a one-shot job, applies any pending migrations as the owner. It also gives
-   `school_app` its login and the password `SCHOOL_APP_PASSWORD`, clears the role's settings, and
+2. `migrate`, a one-shot job, applies any pending migrations as the owner. It also strips
+   `school_owner` of `LOGIN`, `SUPERUSER` and the other attributes it should not have, if it has
+   any (flyingrobots/school#359), gives `school_app` its login and the password `SCHOOL_APP_PASSWORD`, clears the role's settings, and
    exits.
 3. `school` starts only once `migrate` has exited 0. It logs in as `school_app` and runs its login
    check before it serves.
