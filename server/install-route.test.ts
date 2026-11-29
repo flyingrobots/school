@@ -11,7 +11,7 @@
 // an expired preview are not checked over HTTP. docs/topics/architecture/test-plan.md lists these
 // by ID. Oracle: the issue's sections 2d and 2e, and RFC 7 §5.1 and §8.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDatabase } from "./adapters/database.ts";
@@ -199,6 +199,28 @@ describe("a course store School does not hold alone", () => {
     }
     chmodSync(store, 0o755);
     expect({ exit: failure?.exitCode, names: failure?.stderr.includes(store), swept: !existsSync(join(store, "courses", "stray")) }).toEqual({ exit: 2, names: true, swept: false });
+  }, timeout(1));
+
+  // Oracle: the decision check of the round-4 review (K-F-1): School resolves the store once, at
+  // start, so a symlink on its path that changes afterwards moves nothing School reads or deletes.
+  test("INSTALL-ROUTE-12: a store named through a symlink is used at its real path: repointing the link after start changes nothing School serves", async () => {
+    const dir = join(root, "linked");
+    const real = join(dir, "real-store");
+    const opened = await openDatabase({ driver: "pglite", dir: join(dir, "record") });
+    let id = "";
+    try {
+      id = await installHere(real, opened.sql, "binary");
+    } finally {
+      await opened.close();
+    }
+    const other = join(dir, "other-store");
+    mkdirSync(join(other, "courses"), { recursive: true });
+    symlinkSync(real, join(dir, "store"));
+    const s = await launch("linked");
+    rmSync(join(dir, "store"));
+    symlinkSync(other, join(dir, "store"));
+    const lesson = await fetch(`${s.url}/api/courses/binary/lessons/places-worth-twice?view=slides`);
+    expect({ lesson: lesson.status, kept: existsSync(installFolder(real, id)) }).toEqual({ lesson: 200, kept: true });
   }, timeout(1));
 });
 

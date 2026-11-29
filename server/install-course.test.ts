@@ -617,6 +617,28 @@ describe("storeProblem: the course store is School's alone", () => {
     expect(storeProblem(join(open, "link", "store"), uid)).toContain(open);
     chmodSync(open, 0o755);
   });
+  // Oracle: the decision check of the round-4 review (K-F-1): a symlink reached through another
+  // symlink is kept in a folder on neither the written nor the real path; that folder is judged too.
+  test("INSTALL-43: a store reached through two symlinks, the second kept in a folder every user can write, is a problem that names that folder", () => {
+    const real = storeUnder(join(fresh(), "real"));
+    const open = join(fresh(), "open");
+    mkdirSync(open);
+    symlinkSync(join(real, ".."), join(open, "link2"));
+    const first = fresh();
+    symlinkSync(join(open, "link2"), join(first, "link"));
+    chmodSync(open, 0o777);
+    const got = [storeProblem(join(first, "link", "store"), uid), openStore(join(first, "link", "store"), uid)];
+    chmodSync(open, 0o755);
+    expect(got).toEqual([expect.stringContaining(open), expect.stringContaining(open)]);
+  });
+  test("INSTALL-43: a store reached through two symlinks kept in folders only School's user can change has no problem", () => {
+    const real = storeUnder(join(fresh(), "real"));
+    const second = fresh();
+    symlinkSync(join(real, ".."), join(second, "link2"));
+    const first = fresh();
+    symlinkSync(join(second, "link2"), join(first, "link"));
+    expect(storeProblem(join(first, "link", "store"), uid)).toBeNull();
+  });
   test("INSTALL-42: openStore makes a missing store and its staging/ and courses/ as School's own, then finds no problem", () => {
     const store = join(fresh(), "new", "store");
     expect(openStore(store, uid)).toBeNull();
