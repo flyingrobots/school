@@ -12,11 +12,15 @@
 // - `GIT_CEILING_DIRECTORIES` stops git looking above the caller's ceiling for a repository of its
 //   own, and `--git-dir` (when a repository is named) means it need not look at all. Either
 //   alone keeps an enclosing repository's configuration out; both are pinned, each by its own test.
-// - Three `-c` flags come before everything else: hooks go to /dev/null, no filesystem monitor, no
-//   submodule recursion. A caller adds its own `-c` flags after them, but git lets a later `-c`
-//   win, so the runner refuses the ways it knows a caller could undo them: configuration naming
-//   any of the three keys, including another file or defining an alias, and arguments that put an
-//   option before git's command (a `GitRunError`, `refused-config`, before git starts). This guards
+// - Three `-c` flags come before everything else: `core.hooksPath=/dev/null`,
+//   `core.fsmonitor=false` and `submodule.recurse=false`. A caller adds its own `-c` flags after
+//   them, but git lets a later `-c` win, so the runner refuses the ways it knows a caller could
+//   undo them: configuration naming any of the three keys, including another file, defining an
+//   alias or declaring a hook (`hook.*`, which runs whatever `core.hooksPath` says), and arguments
+//   that put an option before git's command (a `GitRunError`, `refused-config`, before git
+//   starts). The three set those keys and no more: a caller can still turn on what they do not
+//   cover, such as `fetch.recurseSubmodules` or `--recurse-submodules` after the command, and each
+//   caller owns that choice (fetching sets `fetch.recurseSubmodules=false` itself). This guards
 //   School's own callers against a mistake; neither passes anything a repository or URL chooses as
 //   a key or a leading argument.
 // - The process starts in its own process group with a time limit. Stopping it (the time limit, a
@@ -90,7 +94,8 @@ const ALWAYS_ON = ["core.hooksPath", "core.fsmonitor", "submodule.recurse"];
  * git's arguments: the three always-on `-c` flags, the caller's, `--git-dir` when named, then `args`.
  * Refused, because each could win over the three: configuration naming one of them; an
  * `include.path` or `includeIf.<condition>.path` (git reads the included file where the include
- * stands, after the three); an `alias.*` (an alias may begin with `-c`, or run a shell); and
+ * stands, after the three); an `alias.*` (an alias may begin with `-c`, or run a shell); a
+ * `hook.*` (git runs a hook declared in configuration whatever `core.hooksPath` says); and
  * `args` that do not start with git's command (a `-c` or `--config-env` there comes after the
  * three too). This guards School's own callers against a mistake; it is not a sandbox for
  * configuration chosen by anyone else.
@@ -101,6 +106,7 @@ export function gitArguments(spec: Pick<GitSpec, "config" | "repository">, args:
     if (ALWAYS_ON.some((k) => k.toLowerCase() === key)) throw new GitRunError("refused-config", `git configuration may not name ${key}`);
     if (key.startsWith("include.") || key.startsWith("includeif.")) throw new GitRunError("refused-config", `git configuration may not include another file (${key})`);
     if (key.startsWith("alias.")) throw new GitRunError("refused-config", `git configuration may not define an alias (${key})`);
+    if (key.startsWith("hook.")) throw new GitRunError("refused-config", `git configuration may not declare a hook (${key})`);
   }
   const command = args[0] ?? "";
   if (command === "" || command.startsWith("-")) throw new GitRunError("refused-config", `git's arguments must start with its command, not ${JSON.stringify(command)}`);
