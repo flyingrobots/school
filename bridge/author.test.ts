@@ -412,6 +412,25 @@ test("an entry the walk cannot read, a folder or a file, refuses the draft as un
   }
 });
 
+// The owner may set a file's user-immutable flag or a deny-delete ACL (macOS); `rm` then fails as
+// it does on a folder at mode 000. Either is taken away again, so the folder still goes and the
+// draft still comes back. Linux's immutable flag needs root, so an agent cannot set it there.
+test.skipIf(process.platform !== "darwin")("a file the agent made immutable, or guarded with a deny-delete ACL, does not keep the folder or lose the draft", async () => {
+  for (const sh of ["chflags uchg course/course.json", "chflags -R uchg course/lessons", `chmod +a "everyone deny delete" course/reference/notes.md`]) {
+    rmSync(join(gates, "cwd"), { force: true });
+    let r: Awaited<ReturnType<typeof runAuthor>> | string;
+    try {
+      r = await runAuthor(author([{ name: "claude", steps: [RECORD_CWD, { sh }, { result: "Done." }] }]), job(), { step: () => {} });
+    } catch (e) {
+      r = `threw: ${e instanceof Error ? e.message : String(e)}`;
+    }
+    const where = cwd();
+    const left = existsSync(where);
+    if (left) { Bun.spawnSync(["chflags", "-R", "0", where]); Bun.spawnSync(["chmod", "-R", "-N", where]); rmSync(where, { recursive: true, force: true }); }
+    expect([sh, typeof r === "string" ? r : r.status, left]).toEqual([sh, "succeeded", false]);
+  }
+});
+
 test("anything the agent left running when it exited is killed before its folder is read", async () => {
   // The child leaves the agent's stdout and stderr, so the agent's exit is seen at once, but stays
   // in its process group. Alive a second later, it would leave its mark in the gate folder.
