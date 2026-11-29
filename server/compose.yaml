@@ -119,7 +119,7 @@ services:
       # are sandboxed, so they cannot run script as School (flyingrobots/school#210). Optional.
       SCHOOL_UNTRUSTED_COURSES: ${SCHOOL_UNTRUSTED_COURSES:-}
       # The course store (RFC 7 §5.1), in the named volume `course-store`: the folder installed
-      # courses will live in, and nothing else; nothing installs into it yet. Set
+      # courses live in (POST /api/installs moves each into its courses/), and nothing else. Set
       # SCHOOL_COMPOSE_COURSE_STORE empty in .env for no store, which keeps installing off. It is a
       # compose-only name, like SCHOOL_COMPOSE_COURSE, so a SCHOOL_COURSE_STORE exported for running
       # the server on the host never reaches the container and moves the store off the volume. It may

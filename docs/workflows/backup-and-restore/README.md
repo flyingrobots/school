@@ -62,7 +62,10 @@ compose's output as it is (without `--human`, each line comes as a JSON object);
 `ps`, `cp`, `stop` and `down` need none. Compose names the
 project after the folder, so its volumes are `server_postgres`, `server_backups` and
 `server_course-store` (course content, not part of the record) unless you set
-`COMPOSE_PROJECT_NAME`. `docker volume ls` shows them.
+`COMPOSE_PROJECT_NAME`. `docker volume ls` shows them. The course store is not in a dump, but it follows the record: at
+start School deletes every folder in the store's `courses/` that no current install in the record
+names, so starting School on a restored dump older than an install deletes that install's folder.
+Copy the volume aside first if you may want it back.
 
 The backup service connects to the database with the superuser password in a file,
 `/run/secrets/postgres_password`, which its `PGPASSWORD_FILE` names. `backup.sh` reads that file
