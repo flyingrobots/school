@@ -12,16 +12,18 @@
 // - `GIT_CEILING_DIRECTORIES` stops git looking above the caller's ceiling for a repository of its
 //   own, and `--git-dir` (when a repository is named) means it need not look at all. Either
 //   alone keeps an enclosing repository's configuration out; both are pinned, each by its own test.
-// - Three `-c` flags come before everything else, and the caller cannot take them away: hooks go
-//   to /dev/null, no filesystem monitor, no submodule recursion. A caller adds its own `-c` flags
-//   after them, but git lets a later `-c` win, so configuration naming any of the three keys, or
-//   including another file, and arguments that put an option before git's command, are refused (a
-//   `GitRunError`, `refused-config`) before git starts. This guards School's own callers against a
-//   mistake; neither passes anything a repository or URL chooses as a key or a leading argument.
+// - Three `-c` flags come before everything else: hooks go to /dev/null, no filesystem monitor, no
+//   submodule recursion. A caller adds its own `-c` flags after them, but git lets a later `-c`
+//   win, so the runner refuses the ways it knows a caller could undo them: configuration naming
+//   any of the three keys, including another file or defining an alias, and arguments that put an
+//   option before git's command (a `GitRunError`, `refused-config`, before git starts). This guards
+//   School's own callers against a mistake; neither passes anything a repository or URL chooses as
+//   a key or a leading argument.
 // - The process starts in its own process group with a time limit. Stopping it (the time limit, a
 //   refused output, a caller's `watch`) kills the whole group, so no helper git started in it
 //   outlives it. A process that leaves the group (a new session) is not stopped, and one that also
-//   keeps git's output open holds the call past its time limit; git's own helpers do not do this.
+//   keeps git's output open holds the call past its time limit; git's own helpers do not do this
+//   under the callers' flags (fetching turns automatic gc and maintenance off).
 //   Being its own group, git also gets no Ctrl-C meant for School's terminal.
 // - Output is capped: stdout is refused once past `maxStdout` (or handed over chunk by chunk to
 //   `onChunk`, which may stop git by throwing), and stderr is truncated at `maxStderr`.
@@ -86,16 +88,19 @@ const ALWAYS_ON = ["core.hooksPath", "core.fsmonitor", "submodule.recurse"];
 
 /**
  * git's arguments: the three always-on `-c` flags, the caller's, `--git-dir` when named, then `args`.
- * Anything that would win over the three is refused: configuration naming one of them, an
+ * Refused, because each could win over the three: configuration naming one of them; an
  * `include.path` or `includeIf.<condition>.path` (git reads the included file where the include
- * stands, after the three), and `args` that do not start with git's command (a `-c` or
- * `--config-env` there comes after the three too).
+ * stands, after the three); an `alias.*` (an alias may begin with `-c`, or run a shell); and
+ * `args` that do not start with git's command (a `-c` or `--config-env` there comes after the
+ * three too). This guards School's own callers against a mistake; it is not a sandbox for
+ * configuration chosen by anyone else.
  */
 export function gitArguments(spec: Pick<GitSpec, "config" | "repository">, args: string[]): string[] {
   for (const c of spec.config ?? []) {
     const key = c.split("=")[0]?.toLowerCase() ?? "";
     if (ALWAYS_ON.some((k) => k.toLowerCase() === key)) throw new GitRunError("refused-config", `git configuration may not name ${key}`);
     if (key.startsWith("include.") || key.startsWith("includeif.")) throw new GitRunError("refused-config", `git configuration may not include another file (${key})`);
+    if (key.startsWith("alias.")) throw new GitRunError("refused-config", `git configuration may not define an alias (${key})`);
   }
   const command = args[0] ?? "";
   if (command === "" || command.startsWith("-")) throw new GitRunError("refused-config", `git's arguments must start with its command, not ${JSON.stringify(command)}`);

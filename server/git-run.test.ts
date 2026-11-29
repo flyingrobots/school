@@ -160,7 +160,7 @@ describe("the flags", () => {
     expect(gitArguments({ config: ["a.b=1", "c.d="] }, ["status"])).toEqual([...BASE_FLAGS, "-c", "a.b=1", "-c", "c.d=", "status"]);
   });
 
-  test("hooks always go to /dev/null, whatever configuration the caller adds", () => {
+  test("configuration naming one of the three is refused, in any case, and other configuration follows them", () => {
     for (const key of ["core.hooksPath", "core.fsmonitor", "submodule.recurse"]) {
       expect(() => gitArguments({ config: [`${key}=/hostile`] }, ["status"])).toThrow(GitRunError);
       expect(() => gitArguments({ config: [`${key.toUpperCase()}=/hostile`] }, ["status"])).toThrow(GitRunError);
