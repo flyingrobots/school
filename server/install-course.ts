@@ -301,6 +301,11 @@ export function storeProblem(store: string, uid: number | undefined = process.ge
   }
 }
 
+/** Makes the course store ready at start: see storeProblem. Not implemented yet. */
+export function openStore(_store: string, _uid: number | undefined = process.getuid?.()): string | null {
+  return null;
+}
+
 /**
  * Deletes every entry of `<store>/courses/` that is not the folder of an install in `current`, as
  * School does at start (RFC 7 §5.1): a crash between an install's move and its record leaves such a

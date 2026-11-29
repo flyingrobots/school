@@ -19,7 +19,7 @@ import type { LearningRecord } from "./core/ports.ts";
 import { configuredCourses, contentDigest, courseRegistry, installFolder } from "./course-registry.ts";
 import { migrate } from "./db/migrate.ts";
 import type { Network } from "./fetch-commit.ts";
-import { courseInstaller, installPreviewed, installStatus, storeProblem, sweepCourses, type InstallAnswer, type InstallReason, type InstallSources } from "./install-course.ts";
+import { courseInstaller, installPreviewed, installStatus, openStore, storeProblem, sweepCourses, type InstallAnswer, type InstallReason, type InstallSources } from "./install-course.ts";
 import { PREVIEW_TTL_MS, previewInstall, type PreviewSources, type Previews } from "./install-preview.ts";
 import { certificate, git, gitBackend, serveHttps } from "./testing/https-git.ts";
 
@@ -606,6 +606,39 @@ describe("storeProblem: the course store is School's alone", () => {
     chmodSync(open, 0o777);
     expect(storeProblem(store, uid)).toContain(open);
     chmodSync(open, 0o755);
+  });
+  // Oracle: the blind pass of the round-3 review: the path as written, not only its real path.
+  test("INSTALL-41: a store reached through a symlink kept in a folder every user can write is a problem that names that folder", () => {
+    const open = join(fresh(), "open");
+    mkdirSync(open);
+    const real = storeUnder(join(fresh(), "real"));
+    symlinkSync(join(real, ".."), join(open, "link"));
+    chmodSync(open, 0o777);
+    expect(storeProblem(join(open, "link", "store"), uid)).toContain(open);
+    chmodSync(open, 0o755);
+  });
+  test("INSTALL-42: openStore makes a missing store and its staging/ and courses/ as School's own, then finds no problem", () => {
+    const store = join(fresh(), "new", "store");
+    expect(openStore(store, uid)).toBeNull();
+    for (const p of [store, join(store, "staging"), join(store, "courses")]) {
+      const st = lstatSync(p);
+      expect({ folder: st.isDirectory(), uid: st.uid, othersWrite: (st.mode & 0o022) !== 0 }).toEqual({ folder: true, uid, othersWrite: false });
+    }
+  });
+  test("INSTALL-42: openStore makes nothing under a folder above the store that every user can write", () => {
+    const open = join(fresh(), "open");
+    mkdirSync(open);
+    chmodSync(open, 0o777);
+    expect(openStore(join(open, "store"), uid)).toContain(open);
+    expect(existsSync(join(open, "store"))).toBe(false);
+    chmodSync(open, 0o755);
+  });
+  test("INSTALL-42: a store School cannot read is a problem in words, not a throw", () => {
+    const locked = join(fresh(), "locked");
+    const store = storeUnder(locked);
+    chmodSync(locked, 0o000);
+    const got = (() => { try { return openStore(store, uid); } finally { chmodSync(locked, 0o755); } })();
+    expect(got).toContain(locked);
   });
   test("INSTALL-40: a folder above the store that every user can write but with the sticky bit, as /tmp, has no problem", () => {
     const sticky = join(fresh(), "sticky");
