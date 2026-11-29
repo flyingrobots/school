@@ -146,6 +146,27 @@ describe("installPreviewed: the golden path", () => {
       .toEqual({ trusted: false, root: installFolder(store, got.status === "installed" ? got.install : ""), source: "installed" });
   });
 
+  // RFC 14 §5.2 (flyingrobots/school#448, Baker Street F-4): an installed course keeps its learning path's declaration.
+  test("PATHFMT-36: an installed course that opts into the learning path is served with its learningPath", async () => {
+    const src = join(root, "opted-src");
+    mkdirSync(join(src, "lessons"), { recursive: true });
+    writeFileSync(join(src, "course.json"), JSON.stringify({ title: "Opted", learningPath: { version: 1, weights: { reach: 3 } } }));
+    writeFileSync(join(src, "lessons", "0001.json"), JSON.stringify({ type: "page", id: "p", title: "P", subtitle: "", children: [
+      { type: "section", id: "a", title: "A", needs: [], children: [{ type: "quiz", id: "a-q", q: "Which?", why: "Because.",
+        choices: [{ id: "y", text: "Yes", correct: true }, { id: "n", text: "No", correct: false }] }] }] }));
+    const commit = publish("opted", src);
+    const store = newStore();
+    const id = `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`;
+    const got = await previewInstall({ url: `https://${HOST}:${server.port}/opted.git`, commit }, {
+      store, configured: [], installedNames: async () => (await record.installedCourses()).map((c) => c.course),
+      progress: async () => ({ encounters: 0, answers: 0, explanations: 0, views: 0 }), now: () => T0, newId: () => id, previews,
+    }, { network: network() });
+    if (got.status !== "ok") throw new Error(`the preview was refused: ${JSON.stringify(got)}`);
+    await installPreviewed({ preview: got.preview, name: "opted" }, sources(store));
+    const found = (await registryOver(store).current()).find("opted");
+    expect(found?.kind === "served" ? found.course.learningPath : found).toEqual({ version: 1, weights: { reach: 3 } });
+  });
+
   // RFC 7 §5.1: School marks each installed file read-only.
   test("INSTALL-4: every installed file is read-only", async () => {
     const store = newStore();

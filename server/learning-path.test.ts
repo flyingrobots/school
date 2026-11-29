@@ -271,3 +271,41 @@ describe("the server's loader", () => {
     expect(lib.writtenIn.has("one")).toBe(false);
   });
 });
+
+describe("review fixes (Baker Street F-1, F-2, F-7)", () => {
+  // F-1: rule 1 holds whatever container a concept reaches, written or placed by ref.
+  const nested = (id: string, children: unknown[]) => ({ type: "page", id, title: `Page ${id}`, subtitle: "", children });
+  test.each([
+    ["a concept inside a page nested in a concept", { "0001.json": page("p", [concept("a", [], [quiz("a-q"), nested("inner", [concept("b", [])])])]) }, "b"],
+    ["another lesson's page, holding a concept, placed in a concept by ref", { "0001.json": page("p", [concept("a", [], [quiz("a-q"), { ref: "p2" }])]), "0002.json": page("p2", [concept("b", [])]) }, "b"],
+    ["a concept inside a page nested in a page", { "0001.json": page("p", [concept("a", []), nested("inner", [concept("b", [])])]) }, "b"],
+    ["a concept inside a page nested in a plain section", { "0001.json": page("p", [concept("a", []), section("s", [nested("inner", [concept("b", [])])])]) }, "b"],
+  ])("PATHFMT-29 (rule 1): %s is refused", (_, lessons, id) => {
+    const r = refused(course({ course: OPTED, lessons }));
+    expect(r.message).toContain(`concept "${id}"`);
+    expect(r.message).toContain("directly inside a lesson's page");
+  });
+
+  // F-2: the limits name the first concept past them, and its file.
+  const chain = (count: number) => Array.from({ length: count }, (_, i) => concept(`k${i}`, i === 0 ? [] : [`k${i - 1}`]));
+  test("PATHFMT-30 (rule 7): a refusal for too many concepts names the first one past the limit and its file", () => {
+    const r = refused(course({ course: OPTED, lessons: { "0001.json": page("p", chain(MAX_CONCEPTS + 1)) } }));
+    expect(r.file).toBe("0001.json");
+    expect(r.message).toContain(`concept "k${MAX_CONCEPTS}"`);
+  });
+
+  test("PATHFMT-31 (rule 7): a refusal for too many needs names the concept whose needs pass the limit and its file", () => {
+    // 150 concepts, each needing every earlier one: the needs reach 10,000 within concept k141 (141 * 142 / 2 = 10,011).
+    const lesson = page("p", Array.from({ length: 150 }, (_, i) => concept(`k${i}`, Array.from({ length: i }, (_, j) => `k${j}`))));
+    const r = refused(course({ course: OPTED, lessons: { "0001.json": lesson } }));
+    expect(r.file).toBe("0001.json");
+    expect(r.message).toContain('concept "k141"');
+  });
+
+  // F-7: one note per section, however many places it is shown.
+  test("PATHFMT-32 (rule 10): a plain section shown on two pages is noted once", () => {
+    const lessons = { "0001.json": page("p", [section("intro", [prose("hello")]), concept("a", [])]), "0002.json": page("p2", [{ ref: "intro" }, concept("b", ["a"])]) };
+    const r = checkCourse(course({ course: OPTED, lessons }));
+    expect(r.ok && r.path?.findings.map((f) => [f.rule, f.id])).toEqual([[10, "intro"]]);
+  });
+});

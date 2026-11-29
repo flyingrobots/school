@@ -222,3 +222,47 @@ test("MANIFEST-12: a course in another format stops the server at start, naming 
   expect(failure.stderr).toContain(file);
   expect(failure.stderr).toContain('"format"');
 }, timeout(1));
+
+// RFC 14 §5.2 (flyingrobots/school#448, Baker Street F-4): the server checks a configured course's learning path
+// on every lesson load, with the learningPath its course.json declares.
+describe("the course API: a course's learning path", () => {
+  let root = "";
+  let server: Started | null = null;
+  const quiz = (id: string) => ({ type: "quiz", id, q: "Which?", why: "Because.", choices: [{ id: "y", text: "Yes", correct: true }, { id: "n", text: "No", correct: false }] });
+  const concept = (id: string, needs: string[]) => ({ type: "section", id, title: id, needs, children: [quiz(`${id}-q`)] });
+  const lesson = (children: unknown[]) => JSON.stringify({ type: "page", id: "p", title: "P", subtitle: "", children });
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), "school-course-path-api-"));
+    const opted = JSON.stringify({ title: "Opted", learningPath: { version: 1 } });
+    writeFileSync(join(courseDir(root, "opted", opted), "lessons", "0001.json"), lesson([concept("a", []), concept("b", ["a"])]));
+    writeFileSync(join(courseDir(root, "broken", opted), "lessons", "0001.json"), lesson([concept("a", ["nowhere"])]));
+    writeFileSync(join(courseDir(root, "undeclared", JSON.stringify({ title: "Undeclared" })), "lessons", "0001.json"), lesson([concept("a", [])]));
+    server = await startSchool({
+      ...process.env, HOST: "127.0.0.1", SCHOOL_STATE: join(root, "state"), SCHOOL_WEB: join(root, "no-web"),
+      SCHOOL_DATABASE_URL: `pglite:${join(root, "record")}`,
+      SCHOOL_COURSES: ["opted", "broken", "undeclared"].map((c) => `${c}=${join(root, c)}`).join(","),
+    });
+  }, timeout(1));
+  afterAll(async () => {
+    server?.proc.kill();
+    await server?.proc.exited;
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
+  const course = async (name: string) => (await fetch(`${server!.url}/api/courses/${name}`)).json();
+
+  test("PATHFMT-33: an opted-in course whose path holds is served with its lessons", async () => {
+    expect((await course("opted")).lessons).toHaveLength(1);
+  });
+
+  test("PATHFMT-34: an opted-in course whose path is refused has no lessons, and says why", async () => {
+    const body = await course("broken");
+    expect(body.lessons).toBeNull();
+    expect(body.lessonsError).toContain('"nowhere"');
+  });
+
+  test("PATHFMT-35: needs in a course that does not opt in is refused by the server too", async () => {
+    const body = await course("undeclared");
+    expect(body.lessons).toBeNull();
+    expect(body.lessonsError).toContain("learningPath");
+  });
+});
