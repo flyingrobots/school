@@ -477,6 +477,8 @@ Each row is one task issue with one observable outcome, mergeable on its own. No
 
 _Table 7.1. The build, as task issues. Task 1 can start at once; tasks 3 to 5 and 16 follow it; task 8 completes stage 1; stage 2 follows; task 15 waits for the learner gates. Task 16 is listed last because it was added in draft 2; it belongs to stage 1._
 
+> **Amended 2026-11-28 by [ADR 10](../adr/0010-no-evidence-gates.md):** task 15 no longer waits for flyingrobots/school#52 and #223. It is built when tasks 10 and 11 are done, and makes no suggestion until the record holds enough delayed mastery to count; its acceptance case uses a fixture record, as it already does.
+
 In short: the course and the record learn levels first, then the learner chooses, then rules suggest, and evidence comes last.
 
 ## 8. Out of scope
