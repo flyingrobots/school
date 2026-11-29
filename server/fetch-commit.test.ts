@@ -65,7 +65,7 @@ const bigCommit = big.commit({ "course.json": "{}\n", "big.bin": noise }, "big")
 big.ref("refs/heads/main", bigCommit);
 
 let good: Server;
-/** A host that refuses a want for any object no ref advertises. */
+/** A v0 host that allows no want for an object no ref advertises, so git's client never asks for one. */
 let strict: Server;
 let url: (repo: string) => string;
 beforeAll(() => {

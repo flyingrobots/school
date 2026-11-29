@@ -80,7 +80,7 @@ export type Wants = {
    * `false` is a host that speaks protocol v0 with git's stock upload-pack settings: it ignores the
    * client's `Git-Protocol` header, so it answers in v0, and it advertises neither
    * `allow-tip-sha1-in-want` nor `allow-reachable-sha1-in-want`. git's client then refuses to send
-   * a want for an object no ref advertises, before asking the host, with "Server does not allow
+   * a want for an object no ref advertises, before asking the host for it, with "Server does not allow
    * request for unadvertised object". This option sets two things, the protocol and the setting:
    * a case on this host always runs in v0, whatever the client asks for.
    */
