@@ -10,7 +10,7 @@
 // the default owner, so it changes the real school_owner and restores it in `finally`.
 import { describe, expect, test } from "bun:test";
 import { scratchPostgres, TEST_APP_PASSWORD, TEST_POSTGRES_URL as URL_ } from "../testing/postgres.ts";
-import { migrateRecord } from "./database.ts";
+import { APP, migrateRecord } from "./database.ts";
 
 const SLOW = 30_000;
 const { database, track } = scratchPostgres();
@@ -104,6 +104,36 @@ describe.skipIf(URL_ === undefined)("Bun.SQL: the migrate job forces school_owne
     } finally {
       await admin.unsafe(`DROP ROLE IF EXISTS ${owner}`);
     }
+  }, SLOW);
+
+  // A job given school_owner's or school_app's own login cannot alter either role, so it is refused
+  // before it reads or writes anything: no migration runs, and the database is left as it was.
+  test("a job that logs in as the owner is refused before it runs any migration, naming the superuser's URL", async () => {
+    const owner = ownerName();
+    const admin = track(new Bun.SQL(URL_!, { max: 1 }));
+    const url = await database();
+    try {
+      await admin.unsafe(`CREATE ROLE ${owner} LOGIN PASSWORD '${TEST_APP_PASSWORD}'`);
+      const as = new URL(url);
+      as.username = owner;
+      as.password = TEST_APP_PASSWORD;
+      await expect(migrateRecord(as.toString(), TEST_APP_PASSWORD, undefined, owner)).rejects.toThrow(`logs in as ${owner}`);
+      const db = track(new Bun.SQL(url, { max: 1 }));
+      expect((await db.unsafe("SELECT to_regclass('public.schema_migrations')::text AS t"))[0].t).toBeNull();
+    } finally {
+      await admin.unsafe(`DROP ROLE IF EXISTS ${owner}`);
+    }
+  }, SLOW);
+
+  test("a job that logs in as school_app is refused before it runs any migration, naming the superuser's URL", async () => {
+    await migrateRecord(await database(), TEST_APP_PASSWORD); // school_app can log in with TEST_APP_PASSWORD
+    const url = await database();
+    const as = new URL(url);
+    as.username = APP;
+    as.password = TEST_APP_PASSWORD;
+    await expect(migrateRecord(as.toString(), TEST_APP_PASSWORD)).rejects.toThrow(`logs in as ${APP}`);
+    const db = track(new Bun.SQL(url, { max: 1 }));
+    expect((await db.unsafe("SELECT to_regclass('public.schema_migrations')::text AS t"))[0].t).toBeNull();
   }, SLOW);
 
   // Roles are cluster-wide and the job's lock covers one database, so jobs on two databases can both

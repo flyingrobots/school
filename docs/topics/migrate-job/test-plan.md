@@ -70,7 +70,7 @@ fails the case.
 Every migrate job, one that applies nothing included, forces `school_owner` back to a `NOLOGIN`
 role without `SUPERUSER`, `CREATEROLE`, `CREATEDB`, `REPLICATION` or `BYPASSRLS`, beside its update
 of `school_app` (flyingrobots/school#359); it prints nothing new. The cases are in
-`server/adapters/migrate-owner.test.ts`, on real Postgres. MJ-O1 to MJ-O5 and MJ-O7 run the job
+`server/adapters/migrate-owner.test.ts`, on real Postgres. MJ-O1 to MJ-O5, MJ-O7 and MJ-O8 run the job
 (`migrateRecord`) with its optional `owner` set to a role name of the test's own, which it drops,
 because `school_owner` is shared by every test on the server. MJ-O6 alone uses the real
 `school_owner`, so that a change to the default is seen.
@@ -84,3 +84,5 @@ because `school_owner` is shared by every test on the server. MJ-O6 alone uses t
 | MJ-O5 | No such role | The job succeeds and creates no role of that name | implemented | `with no such owner, the job's check does not fail and creates nothing` |
 | MJ-O6 | The default owner | With no `owner` argument, a job on a migrated database whose real `school_owner` was given all six attributes applies nothing and leaves it with none; the test restores `school_owner` to `NOLOGIN` and none of the six afterwards | implemented | `with no owner argument, the job corrects the real school_owner` |
 | MJ-O7 | Jobs on several databases at once | Four jobs on four databases of one cluster, started together with an owner given all six attributes, all succeed, and the owner ends with none. The test does not observe whether two jobs' updates of the owner's row collide; when they do, the loser retries on `tuple concurrently updated` and finds the owner correct | implemented | `jobs on several databases at once, with an owner made SUPERUSER LOGIN, all succeed and leave it with neither` |
+| MJ-O8 | The owner's own login | A job whose URL logs in as the owner is refused with a message naming the superuser's URL, before any migration: the database has no `schema_migrations` | implemented | `a job that logs in as the owner is refused before it runs any migration, naming the superuser's URL` |
+| MJ-O9 | `school_app`'s login | The same for a URL that logs in as `school_app` | implemented | `a job that logs in as school_app is refused before it runs any migration, naming the superuser's URL` |
