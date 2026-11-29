@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { Block } from "./blocks.ts";
 import { AskLine, askRoute, BRIDGE_MAX_PROMPT, type AskDeps } from "./ask.ts";
 import { Conversation, type ReplyRecord } from "./core/model.ts";
+import { openLesson } from "./testing/lessons.ts";
 import { startSchool, timeout, type Started } from "./testing/processes.ts";
 
 const TOKEN = "ask-token-NEVER-SHOW-ME-0123";
@@ -122,9 +123,9 @@ afterAll(async () => {
 const post = (s: Started, path: string, body: unknown, signal?: AbortSignal) =>
   fetch(s.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
 
-/** The encounter the lesson page would open, tracking aid. */
+/** The encounter the lesson page would open, tracking aid, with its POST (flyingrobots/school#321). */
 async function encounter(s: Started, course = "astro"): Promise<string> {
-  const r = await fetch(`${s.url}/api/courses/${course}/lessons/orbits?aid=1`);
+  const r = await openLesson(s.url, course, "orbits", "?aid=1");
   expect(r.status).toBe(200);
   return ((await r.json()) as { encounterId: string }).encounterId;
 }
@@ -383,7 +384,7 @@ describe("POST /api/ask", () => {
     expect((await post(school, "/api/ask", { text: "hello" })).status).toBe(400);
     expect((await post(school, "/api/ask", await question(school, "[plain] x?", { course: "nope" }))).status).toBe(404);
     expect((await post(school, "/api/ask", await question(school, "[plain] x?", { lesson: "nope" }))).status).toBe(404);
-    const untracked = ((await (await fetch(`${school.url}/api/courses/astro/lessons/orbits`)).json()) as { encounterId: string }).encounterId;
+    const untracked = ((await (await openLesson(school.url, "astro", "orbits")).json()) as { encounterId: string }).encounterId;
     expect((await post(school, "/api/ask", await question(school, "[plain] x?", { encounterId: untracked }))).status).toBe(400);
     expect((await fetch(school.url + "/api/ask", { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" })).status).toBe(415);
     expect(asked.length).toBe(count);
