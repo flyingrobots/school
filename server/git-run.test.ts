@@ -192,6 +192,13 @@ describe("the flags", () => {
     }
   });
 
+  // git 2.36+ runs hooks declared in configuration (`hook.<name>.command`) whatever `core.hooksPath` says.
+  test("a hook declared in the configuration is refused, whatever its case", () => {
+    for (const c of ["hook.pwn.command=touch /hostile", "HOOK.pwn.event=pre-commit", "Hook.x.enabled=true"]) {
+      expect(() => gitArguments({ config: [c] }, ["status"])).toThrow(GitRunError);
+    }
+  });
+
   test("arguments must start with git's command: a -c, --config-env or other option before it is refused", () => {
     for (const args of [["-c", "core.hooksPath=/hostile", "status"], ["--config-env=core.hooksPath=PATH", "status"], ["--exec-path=/hostile", "status"], [], [""]]) {
       expect(() => gitArguments({}, args)).toThrow(GitRunError);
