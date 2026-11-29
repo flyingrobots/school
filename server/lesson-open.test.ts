@@ -144,6 +144,7 @@ const GET_ROUTES: Record<string, string[]> = {
     "/api/courses/c/lessons/l1", `/api/courses/c/lessons/l1?view=web&aid=1&${TZ}`, "/api/courses/c/lessons/l1?aid=1",
     "/api/courses/c/lessons/l2", `/api/courses/c/lessons/l2?view=web&aid=1&${TZ}`, "/api/courses/c/lessons/l2?view=slides",
   ],
+  "/api/courses/:c/lessons/:id/conversations": ["/api/courses/c/lessons/l1/conversations", "/api/courses/c/lessons/l2/conversations"],
   "/api/aid/:submissionId": [`/api/aid/${ANSWER}`],
   "/api/settings/status": ["/api/settings/status"],
   "/api/settings/authoring": ["/api/settings/authoring"],
