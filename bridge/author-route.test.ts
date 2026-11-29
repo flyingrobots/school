@@ -202,3 +202,32 @@ test("a caller that hangs up stops the agent, deletes its folder, and frees the 
   open("never");
   expect((await all(await next)).at(-1)).toMatchObject({ status: "succeeded", agent: "claude" });
 }, timeout(1));
+
+// flyingrobots/school#286: stopping the bridge kills every live agent's group before it exits. A
+// draft's agent is one of them, and its working folder goes with it, though `process.exit` skips
+// the attempt's own clean-up.
+test("SIGTERM mid-draft kills the author agent and what it started, and deletes its working folder", async () => {
+  await start([grader("g", "true")], [], [{ name: "claude", steps: [
+    { sh: `pwd -P > "$1/cwd"; echo $$ > "$1/pids"; sleep 600 & echo $! >> "$1/pids"` },
+    { tool: "Read", input: { file_path: "course/course.json" } }, { gate: "never" }, DONE,
+  ] }]);
+  const reader = lines(await post("/author", request()));
+  expect((await reader.next()).value).toMatchObject({ type: "step" });
+  const cwd = readFileSync(join(gates, "cwd"), "utf8").trim();
+  const pids = readFileSync(join(gates, "pids"), "utf8").trim().split("\n").map(Number);
+  try {
+    bridge!.proc.kill("SIGTERM");
+    await bridge!.proc.exited;
+    // A SIGKILLed process is gone once its parent reaps it; give that a moment, then look.
+    const until = Date.now() + 2000;
+    let alive = pids;
+    while (alive.length > 0 && Date.now() < until) {
+      await Bun.sleep(50);
+      alive = pids.filter((p) => { try { process.kill(p, 0); return !/^Z/.test(Bun.spawnSync(["ps", "-o", "stat=", "-p", String(p)]).stdout.toString().trim() || "Z"); } catch { return false; } });
+    }
+    expect([alive, existsSync(cwd)]).toEqual([[], false]);
+  } finally {
+    for (const p of pids) try { process.kill(p, "SIGKILL"); } catch {}
+    if (cwd.includes("school-bridge-author-")) rmSync(cwd, { recursive: true, force: true });
+  }
+}, timeout(1));

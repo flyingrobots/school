@@ -292,6 +292,19 @@ test("a missing program or a disabled agent is skipped; with none left the reque
     attempts: [{ agent: "missing", status: "skipped", error: "no-such-cli-qqq: not found on PATH", exitCode: null, ms: 0, steps: 0 }] });
 });
 
+// As on POST /run and /ask (flyingrobots/school#290): an agent the system cannot start is a failed
+// attempt with the system's reason, and the next agent runs.
+test("an author agent that cannot be started fails its attempt with the reason, and the next agent runs", async () => {
+  const gone = join(dir, "no-such-folder", "agent");
+  const notExecutable = join(dir, "not-executable");
+  writeFileSync(notExecutable, "#!/bin/sh\necho Yes.\n");
+  const cfg = author([{ name: "gone", command: `${gone} {prompt}` }, { name: "denied", command: `${notExecutable} {prompt}` }, { name: "next", steps: [RECORD_CWD, { result: "Done." }] }]);
+  const r = await runAuthor(cfg, job(), { step: () => {} });
+  expect([r.status, r.agent, r.attempts.map((a) => [a.agent, a.status, a.error])]).toEqual(["succeeded", "next", [
+    ["gone", "failed", `could not start ${gone} (ENOENT)`], ["denied", "failed", `could not start ${notExecutable} (EACCES)`], ["next", "succeeded", null]]]);
+  expect(existsSync(cwd())).toBe(false);
+});
+
 test("an agent that hangs is killed at its timeout; a passed overall deadline skips the rest", async () => {
   const cfg = author([{ name: "hangs", steps: [{ hang: true }], timeout_seconds: 1 }, { name: "next", steps: [{ result: "Done." }] }]);
   const r = await runAuthor(cfg, job({ deadlineMs: 1000 }), { step: () => {} });
