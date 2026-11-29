@@ -804,13 +804,31 @@ After any kill the bridge waits 500 ms for the agent's pipes to close, then stop
 child that left the process group (`setsid`) is out of every sweep's reach and is left running,
 but it cannot hold any queue, and the next agent runs (flyingrobots/school#349).
 
-The bridge also drafts a course, for the authoring route RFC 9 plans: `POST /author` takes
-`{ prompt, files, guide, deadline_ms }`, where `files` and `guide` are each a list of
-`{ path, base64 }`. Its agents are a third list in the bridge's file, `author`,
-`{ "timeout_seconds": 900, "agents": [...] }` (900 seconds by default, the most any list allows), in
-a queue of its own, so a draft never delays a grading or a question, and drafts run one at a time.
+The bridge also drafts a course, for the authoring route RFC 9 plans. No part of School calls it
+yet: the server's side is a later RFC 9 task. `POST /author` takes a JSON body (`content-type:
+application/json`, with the bridge's bearer token like every route)
+`{ prompt, files, guide, deadline_ms }`. `prompt` is 1 to 200,000 characters. `files` and `guide`
+are each a list of at least one `{ path, base64 }`, and each list is held to RFC 7's limits on its
+own. `deadline_ms`, optional, is a positive whole number of milliseconds, counted from when the
+draft leaves the queue: a running agent is killed when it passes, and no further agent is started. A body that breaks any
+of these rules, or layer 1 below, is answered 400 with `{ "status": "invalid", "error" }` and
+nothing runs; a wrong token is 401, another method 405, and a body not declared JSON 415. Any other
+request is answered 200 with the stream described below, whatever the draft's outcome: its `end`
+line says whether it succeeded.
+
+Its agents are a third list in the bridge's file, `author`, `{ "timeout_seconds": 900, "agents":
+[...] }`. The list is optional: without it the bridge runs as before, and `POST /author` answers
+with one failed `end` line naming the file. Its timeout defaults to 900 seconds, which is also the
+largest any list accepts. The list is not shown by `GET /health` or reordered by `PUT /config`,
+which keep it as written. Drafts have a queue of their own, so a draft never delays a grading or a
+question, and drafts run one at a time. Until RFC 9's next task confines an agent's tools (layers
+2 and 3), an agent in this list runs with the bridge user's full reach: declare one only to try the
+route with an agent you would trust in that folder.
+
 Each attempt runs in a fresh folder that holds only the draft and the skill, and is deleted after
-the attempt, whatever its outcome:
+the attempt, whatever its outcome, or by the bridge's stop when it is stopped mid-draft. An agent
+the system cannot start is a failed attempt naming the program and the system's code, and the
+next agent runs:
 
 ```text
 <fresh folder from mkdtemp>/
@@ -825,17 +843,17 @@ and 3)._
 | Layer | What the bridge does |
 | --- | --- |
 | Before anything is written | Refuses (400) a path that is absolute, empty, holds `..`, `.`, an empty part, a backslash or a NUL, names a file twice under the extractor's full case folding (as APFS does: `s` and `ſ`, `σ` and `ς`), or names a file and a folder the same, a guide path holding a line break (the guide's manifest has one line a file), and content that is not padded base64; and RFC 7's limits: 2,000 files, 8 MiB each, 64 MiB in all, paths of 255 bytes at most 8 folders deep |
-| What comes back | After the agent exits and its process group is killed, walks `course/` with `lstat`, never following a link, and returns only regular files under `course.json`, `lessons/`, `reference/`, `OBJECTIVES.md` and `RESOURCES.md`. A symlink, a file that is neither regular nor a folder, an entry it cannot read or look up (`unreadable`), a `course/` that is not a folder, or a limit passed refuses the draft and names the path; anything else, in `course/` or outside it, is not returned. A folder the agent locked (`chmod 000`) is made the owner's again so the working folder is still deleted |
+| What comes back | After the agent exits and its process group is killed, walks `course/` with `lstat`, never following a link, and returns only regular files under `course.json`, `lessons/`, `reference/`, `OBJECTIVES.md` and `RESOURCES.md`. A symlink, a file that is neither regular nor a folder, an entry it cannot read or look up (`unreadable`), a `course/` that is not a folder, or a limit passed refuses the draft and names the path (null for `course/` itself, for a missing `course/`, and for the file count and the total size, which no one path passes); anything else, in `course/` or outside it, is not returned. A folder the agent locked (`chmod 000`) is made the owner's again so the working folder is still deleted |
 
 _Table 2. The two layers of confinement in the bridge itself (RFC 9 Table 5.2, layers 1 and 4).
 The server is to check the returned files again with RFC 7's extractor._
 
 It answers `application/x-ndjson`: a `{"type":"step","tool","path"}` line for each tool an agent with
 output `claude-stream-json` uses, naming the path relative to the folder when it is under it and
-as the agent gave it otherwise, never the content; a `{"type":"heartbeat"}` line every 30 seconds;
+as the agent gave it otherwise, never the content; a `{"type":"heartbeat"}` line every 30 seconds while an agent runs (none while the draft waits in the queue);
 on success one `{"type":"files","files":[{ path, base64 }]}` line with the paths under `course/`;
 then one `{"type":"end"}` line with `status` (`succeeded`, `refused` or `failed`), `agent`, `usage`,
-`error`, `refusal` (`reason` and `path`, or null), `guide_sha256` and every attempt. Any other output
+`error`, `refusal` (`reason` and `path`, or null), `guide_sha256` and every attempt. A step's path, a refusal's path and an `error` hold text the agent or the bridge's host chose (a missing list's `error` names the file's path on the host), so a caller shows them to the maintainer, never to a learner. Any other output
 kind sends no steps, and its draft still comes back. `guide_sha256` is the SHA-256 of the manifest
 of the `guide/` files as written into the folder, in the form `server/skill.ts` uses, so the digest
 School records names exactly the files the agent had. As on `POST /ask`, the next agent is tried

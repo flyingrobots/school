@@ -198,7 +198,7 @@ async function draft(agent: Agent, job: AuthorJob, timeoutMs: number, limits: Au
   if (resolved === null) return { attempt: { agent: agent.name, status: "skipped", error: `${program}: not found on PATH`, exitCode: null, ms: 0, steps: 0 }, guide: null, outcome: { kind: "none" } };
 
   const work = mkdtempSync(join(tmpdir(), "school-bridge-author-"));
-  folders.add(work);
+  workFolders.add(work);
   let pid: number | null = null;
   let guide: string | null = null;
   let steps = 0;
@@ -292,7 +292,7 @@ async function draft(agent: Agent, job: AuthorJob, timeoutMs: number, limits: Au
   } finally {
     if (pid !== null) agentEnded(pid);
     remove(work);
-    folders.delete(work);
+    workFolders.delete(work);
   }
 }
 
@@ -300,11 +300,11 @@ async function draft(agent: Agent, job: AuthorJob, timeoutMs: number, limits: Au
  * Every working folder in use now. A stop exits the bridge in one turn, so no attempt's `finally`
  * runs: the stop deletes them itself, after it has killed their agents (flyingrobots/school#286).
  */
-const folders = new Set<string>();
+const workFolders = new Set<string>();
 /** Delete every working folder in use now. Called by the bridge's stop, after `killAgents`. */
 export function removeWorkFolders(): void {
-  for (const work of folders) try { remove(work); } catch {}
-  folders.clear();
+  for (const work of workFolders) try { remove(work); } catch {}
+  workFolders.clear();
 }
 
 /** Delete the working folder, first giving back what the agent took away: a folder it locked (chmod 000) is not left behind. */
