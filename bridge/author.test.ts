@@ -416,7 +416,10 @@ test("an entry the walk cannot read, a folder or a file, refuses the draft as un
 // it does on a folder at mode 000. Either is taken away again, so the folder still goes and the
 // draft still comes back. Linux's immutable flag needs root, so an agent cannot set it there.
 test.skipIf(process.platform !== "darwin")("a file the agent made immutable, or guarded with a deny-delete ACL, does not keep the folder or lose the draft", async () => {
-  for (const sh of ["chflags uchg course/course.json", "chflags -R uchg course/lessons", `chmod +a "everyone deny delete" course/reference/notes.md`]) {
+  for (const sh of ["chflags uchg course/course.json", "chflags -R uchg course/lessons", `chmod +a "everyone deny delete" course/reference/notes.md`,
+    // One lock hiding another: each must be taken away before the next can be reached.
+    "mkdir -p junk/d/e && chmod 000 junk/d/e && chflags uchg junk/d", `mkdir -p junk/d/e && chmod 000 junk/d/e && chmod +a "everyone deny list" junk/d`,
+    "mkdir -p junk/d && chmod 000 junk/d && chflags uchg junk/d"]) {
     rmSync(join(gates, "cwd"), { force: true });
     let r: Awaited<ReturnType<typeof runAuthor>> | string;
     try {
@@ -426,7 +429,8 @@ test.skipIf(process.platform !== "darwin")("a file the agent made immutable, or 
     }
     const where = cwd();
     const left = existsSync(where);
-    if (left) { Bun.spawnSync(["chflags", "-R", "0", where]); Bun.spawnSync(["chmod", "-R", "-N", where]); rmSync(where, { recursive: true, force: true }); }
+    for (let i = 0; left && i < 3; i++) { Bun.spawnSync(["chflags", "-R", "0", where]); Bun.spawnSync(["chmod", "-R", "-N", where]); Bun.spawnSync(["chmod", "-R", "u+rwx", where]); }
+    if (left) rmSync(where, { recursive: true, force: true });
     expect([sh, typeof r === "string" ? r : r.status, left]).toEqual([sh, "succeeded", false]);
   }
 });
