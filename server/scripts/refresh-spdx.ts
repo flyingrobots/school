@@ -184,6 +184,7 @@ function writeAll(files: readonly (readonly [string, string])[], fs: Deps["fs"])
   const temps = files.map(([path]) => `${path}.tmp-${process.pid}`);
   const asides = files.map(([path]) => `${path}.back-${process.pid}`);
   const movedAside: number[] = [];
+  const stranded: number[] = [];
   try {
     files.forEach(([, text], i) => fs.writeFileSync(temps[i]!, text));
     files.forEach(([path], i) => {
@@ -192,12 +193,25 @@ function writeAll(files: readonly (readonly [string, string])[], fs: Deps["fs"])
     });
     files.forEach(([path], i) => fs.renameSync(temps[i]!, path));
   } catch (e) {
-    // Renaming an original back over whatever is at its path (a new file, or nothing) restores it.
-    for (const i of movedAside) fs.renameSync(asides[i]!, files[i]![0]);
+    // Renaming an original back over whatever is at its path (a new file, or nothing) restores it. Each is
+    // tried on its own, and one whose rename fails keeps its backup, so a failing disk never costs an original.
+    for (const i of movedAside) {
+      try {
+        fs.renameSync(asides[i]!, files[i]![0]);
+      } catch {
+        stranded.push(i);
+      }
+    }
+    if (stranded.length > 0) {
+      const detail = stranded.map((i) => `${asides[i]!} is the original of ${files[i]![0]}`).join("; ");
+      throw new Error(`${e instanceof Error ? e.message : String(e)}; could not put every original back: ${detail}; rename each to its place`);
+    }
     throw e;
   } finally {
     for (const path of temps) fs.rmSync(path, { force: true });
-    for (const path of asides) fs.rmSync(path, { force: true });
+    files.forEach((_, i) => {
+      if (!stranded.includes(i)) fs.rmSync(asides[i]!, { force: true });
+    });
   }
 }
 
