@@ -192,7 +192,7 @@ describe("the flags", () => {
     }
   });
 
-  // git 2.36+ runs hooks declared in configuration (`hook.<name>.command`) whatever `core.hooksPath` says.
+  // git 2.54+ runs hooks declared in configuration (`hook.<name>.command`) whatever `core.hooksPath` says.
   test("a hook declared in the configuration is refused, whatever its case", () => {
     for (const c of ["hook.pwn.command=touch /hostile", "HOOK.pwn.event=pre-commit", "Hook.x.enabled=true"]) {
       expect(() => gitArguments({ config: [c] }, ["status"])).toThrow(GitRunError);
