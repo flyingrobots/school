@@ -309,3 +309,25 @@ describe("review fixes (Baker Street F-1, F-2, F-7)", () => {
     expect(r.ok && r.path?.findings.map((f) => [f.rule, f.id])).toEqual([[10, "intro"]]);
   });
 });
+
+describe("review fixes, round 2 (Baker Street F-14, F-7)", () => {
+  // F-14: a block written in a page and placed again in that same page by ref is one block, met once.
+  test("PATHFMT-37: a concept also placed on its own page by ref is listed once, with its quizzes once", () => {
+    const lessons = { "0001.json": page("p", [concept("a", [], [quiz("a-q"), { ref: "a-q" }]), { ref: "a" }, concept("b", ["a"])]) };
+    const r = checkCourse(course({ course: OPTED, lessons }));
+    expect(r.ok && r.path?.concepts.map((c) => [c.id, c.quizzes])).toEqual([["a", ["a-q"]], ["b", ["b-q"]]]);
+  });
+
+  test("PATHFMT-38: a course of exactly 1,000 concepts, one also placed again by ref, passes", () => {
+    const chain = Array.from({ length: MAX_CONCEPTS }, (_, i) => concept(`k${i}`, i === 0 ? [] : [`k${i - 1}`]));
+    const r = checkCourse(course({ course: OPTED, lessons: { "0001.json": page("p", [...chain, { ref: "k0" }]) } }));
+    expect(r.ok && r.path?.concepts).toHaveLength(MAX_CONCEPTS);
+  });
+
+  // F-7: a note names the file the section is written in, not the page that places it.
+  test("PATHFMT-39: a note on a section placed by ref on an earlier page names the file it is written in", () => {
+    const lessons = { "0001.json": page("p", [{ ref: "intro" }, concept("a", [])]), "0002.json": page("p2", [section("intro", [prose("hello")]), concept("b", ["a"])]) };
+    const r = checkCourse(course({ course: OPTED, lessons }));
+    expect(r.ok && r.path?.findings.map((f) => [f.rule, f.id, f.file])).toEqual([[10, "intro", "0002.json"]]);
+  });
+});
