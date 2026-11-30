@@ -41,6 +41,10 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { openDatabase } from "../adapters/database.ts";
 
+/** The readiness budget from the environment (stub for flyingrobots/school#442's red commit). */
+export function readyBudget(_env: Record<string, string | undefined>): number {
+  return 10_000;
+}
 export const READY_MS = 10_000;
 export const WORK_MS = 5_000;
 export const PORT_ATTEMPTS = 5;
