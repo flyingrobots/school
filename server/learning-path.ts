@@ -56,11 +56,20 @@ export function checkLearningPath(library: Library, decl: LearningPathDecl | nul
     throw new PathError(file, file === null || file === "course.json" ? message : `${file} > ${message}`);
   }
 
+  /**
+   * The blocks written in `b`, in order: its children that are written there, each once. A child placed in the
+   * same container again by ref is the same block, so it is visited only at its first place.
+   */
+  const written = (b: Block): Block[] => {
+    const seen = new Set<string>();
+    return childrenOf(b).filter((c) => writtenIn.get(c.id) === b.id && !seen.has(c.id) && seen.add(c.id));
+  };
+
   // The concepts in the author's order: lesson file order, then position in the tree as written.
   const concepts: (Section & { needs: string[] })[] = [];
   const walk = (b: Block): void => {
     if (isConcept(b)) concepts.push(b);
-    for (const c of childrenOf(b)) if (writtenIn.get(c.id) === b.id) walk(c);
+    for (const c of written(b)) walk(c);
   };
   for (const p of pages) walk(p);
 
@@ -152,7 +161,7 @@ export function checkLearningPath(library: Library, decl: LearningPathDecl | nul
   // Quizzes in document order, so each concept lists its own in the order they are written.
   const inOrder = (b: Block, into: string[] = []): string[] => {
     if (b.type === "quiz") into.push(b.id);
-    for (const c of childrenOf(b)) if (writtenIn.get(c.id) === b.id) inOrder(c, into);
+    for (const c of written(b)) inOrder(c, into);
     return into;
   };
   for (const p of pages) for (const q of inOrder(p)) owned.get(ownerOf(q))?.push(q);
@@ -187,13 +196,8 @@ export function checkLearningPath(library: Library, decl: LearningPathDecl | nul
         findings.push({ severity: "warning", rule: 8, file, id: c.id, message: `concept "${c.id}" shows quiz "${q}", which concept "${o}" owns, but does not need "${o}"` });
       }
     }
-    // Rule 9: a need that another of its needs already implies. The graph is acyclic, so a need is never its own
-    // ancestor: it is redundant exactly when it is an ancestor of the needs taken together, and only then is the
-    // need that implies it looked for.
-    const implied = new Set<string>();
-    for (const need of c.needs) for (const a of ancestorsOf(need)) implied.add(a);
+    // Rule 9: a need that another of its needs already implies.
     for (const need of c.needs) {
-      if (!implied.has(need)) continue;
       const via = c.needs.find((other) => other !== need && ancestorsOf(other).has(need));
       if (via !== undefined) findings.push({ severity: "warning", rule: 9, file, id: c.id, message: `concept "${c.id}" needs "${need}", which its need "${via}" already needs` });
     }
@@ -205,7 +209,7 @@ export function checkLearningPath(library: Library, decl: LearningPathDecl | nul
     for (const s of childrenOf(p)) {
       if (s.type === "section" && !isConcept(s) && !noted.has(s.id)) {
         noted.add(s.id);
-        findings.push({ severity: "note", rule: 10, file: fileOf(p.id), id: s.id,
+        findings.push({ severity: "note", rule: 10, file: fileOf(s.id), id: s.id,
           message: `section "${s.id}" is not a concept, so a learner on the path will not see it; make it part of a concept, or ref its blocks from one` });
       }
     }
