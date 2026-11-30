@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readMigrations } from "../db/migrate.ts";
-import { NotStarted, PORT_ATTEMPTS, announcedBridgePort, migratedRecord, probePort, startBridge, startSchool, timeout, type Started } from "./processes.ts";
+import { NotStarted, PORT_ATTEMPTS, READY_MS, announcedBridgePort, migratedRecord, probePort, readyBudget, start, startBridge, startSchool, timeout, type Started } from "./processes.ts";
 import { ownerQuery } from "./record.ts";
 
 const TOKEN = "processes-token-0123456789";
@@ -154,3 +154,25 @@ test("a start that is never ready fails with the time it waited and everything t
   expect(e.stdout).toContain("still opening the record");
   expect(e.stderr).toContain("a warning on stderr");
 }, timeout(1));
+
+// flyingrobots/school#442: on a loaded machine a School start took more than 10 s, and every test that started
+// one failed in its beforeAll. The budget is now long enough for a slow start; a process that exits still
+// fails at once, and one that never answers still fails with its output.
+test("the readiness budget is 60 s, or SCHOOL_TEST_READY_MS when it is a positive whole number of milliseconds", () => {
+  expect(READY_MS).toBe(process.env.SCHOOL_TEST_READY_MS === undefined ? 60_000 : Number(process.env.SCHOOL_TEST_READY_MS));
+  expect(readyBudget({})).toBe(60_000);
+  expect(readyBudget({ SCHOOL_TEST_READY_MS: "90000" })).toBe(90_000);
+  for (const bad of ["", "0", "-5", "1.5", "ten", "1e3"]) expect(() => readyBudget({ SCHOOL_TEST_READY_MS: bad })).toThrow("SCHOOL_TEST_READY_MS");
+});
+
+test("a process that takes 11 s to answer is waited for, not failed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "school-slow-start-"));
+  dirs.push(dir);
+  const script = join(dir, "slow.ts");
+  writeFileSync(script, "await Bun.sleep(11_000);\nBun.serve({ port: Number(process.env.PORT), hostname: \"127.0.0.1\", fetch: () => new Response(\"ok\") });\n");
+  const port = await probePort("127.0.0.1");
+  const s = await start({ name: "slow", script, host: "127.0.0.1", path: "/", ready: (r) => r.ok, env: { ...process.env, PORT: String(port) }, port });
+  live.push(s);
+  expect(await (await fetch(s.url)).text()).toBe("ok");
+}, 30_000);
+
