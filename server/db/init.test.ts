@@ -12,7 +12,7 @@ const RECORD_TABLES = ["answers", "authoring_decisions", "authoring_drafts", "au
 /** The functions `school_app` may execute, and nothing else. */
 const APP_FUNCTIONS = [
   "ask", "choice_decision_notes", "choose_course_trust", "choose_time_zone", "course_authoring", "course_progress", "decide_draft", "due_review", "encounter_answers",
-  "encounter_decision_notes", "encounter_evidence", "encounter_explanations", "explanation", "install_course", "installed_courses", "last_studied", "latest_feedback",
+  "encounter_decision_notes", "encounter_evidence", "encounter_explanations", "explain_more", "explanation", "install_course", "installed_courses", "last_studied", "latest_feedback",
   "lesson_conversations", "lesson_progress", "mastery", "mastery_rollup", "open_encounter", "open_lesson_encounter", "record_decision_note", "record_draft", "record_exposure",
   "record_grading", "record_lesson_help", "record_reply", "record_view", "remove_installed_course", "request_authoring", "save_explanation", "study_days", "submission_aid", "submit",
   "time_zone",

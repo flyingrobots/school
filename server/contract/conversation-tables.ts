@@ -112,8 +112,8 @@ export function conversationTables(name: string, open: () => Promise<RecordTable
     await expect(insert("ask", null), "an ask conversation with no passage").rejects.toThrow("conversations_kind_passage");
     await expect(insert("explain", "the metal vibrates"), "an explain conversation with a passage").rejects.toThrow("conversations_kind_passage");
     await expect(insert("chat", "the metal vibrates"), "another kind").rejects.toThrow("conversations_kind");
-    await expect(owner.query("INSERT INTO school.conversations (conversation_id, course, lesson, block_id, at) VALUES ($1, 'c', 'l1', 'p1', $2)",
-      [crypto.randomUUID(), at]), "the default kind, ask, with no passage").rejects.toThrow("conversations_kind_passage");
+    await expect(owner.query("INSERT INTO school.conversations (conversation_id, course, lesson, block_id, passage, at) VALUES ($1, 'c', 'l1', 'p1', 'the metal vibrates', $2)",
+      [crypto.randomUUID(), at]), "no kind: a conversation names its own").rejects.toThrow('"kind"');
     expect(await counts(owner)).toEqual({ conversations: 0, questions: 0, replies: 0 });
     await insert("ask", "the metal vibrates");
     await insert("explain", null);
