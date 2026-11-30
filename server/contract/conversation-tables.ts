@@ -144,4 +144,20 @@ export function conversationTables(name: string, open: () => Promise<RecordTable
     await insert(null, "first", MASTERY);
     expect(await counts(owner)).toEqual({ conversations: 1, questions: 3, replies: 1 });
   });
+
+  // Baker Street F-1 (flyingrobots/school#248): every row the table takes must read back through the
+  // port, since one the read could not parse would break its lesson's conversations for good.
+  test(`${name}: conversations: school_app's direct explain_more call with mastery the read could not parse is refused, and the lesson still reads`, async () => {
+    const db = await open();
+    await populateExplain(db.record);
+    const app = db.as("school_app");
+    const [e] = await db.as("school_owner").query<{ id: string }>("SELECT encounter_id::text AS id FROM school.questions", []);
+    const call = (mastery: unknown) => app.query("SELECT * FROM school.explain_more($1, $2, $3, 'p1', 'first', $4, $5)",
+      [crypto.randomUUID(), crypto.randomUUID(), e!.id, mastery, at]);
+    for (const bad of [{ ...MASTERY, scope: {} }, { ...MASTERY, scope: { ...MASTERY.scope, settling: -1 } }]) {
+      await expect(call(bad), JSON.stringify(bad)).rejects.toThrow("questions_mastery");
+    }
+    expect(await call(MASTERY)).toEqual([{ explain_more: "stored" }]);
+    expect((await db.record.lessonConversations("c", "l1")).map((c) => c.kind)).toEqual(["explain", "explain"]);
+  });
 }

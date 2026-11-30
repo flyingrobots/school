@@ -291,6 +291,8 @@ Every explanation is kept in RFC 6's conversation tables, extended by one migrat
 
 _Table 4.5. The extension to RFC 6's record. Every row stays append-only and every write is a function, as flyingrobots/school#225 builds them._
 
+**As built** (migration 0018, flyingrobots/school#248): `kind` keeps no default once the rows before it are `ask`, since every column default in the record is `record_seq`'s, so `school.ask` is replaced to name it; `school.explain_more` only opens a conversation, and rejects evidence that is not seqs of the course's evidence rows; `questions_mastery` holds `mastery` to the shape the port reads. The [architecture reference](../topics/architecture/README.md#the-learning-record) describes the record as it is.
+
 The recommendation is **written fresh each time** (F1). The panel lists this block's earlier explanations from `school.lesson_conversations`, each with its date and its pitch's label; opening one records a new `ai-help` exposure, as RFC 6's step 7 does for an earlier conversation. Reuse without a new model call (F2) is a later step if the stored token counts or latency say it is needed (§8 Q6); it needs no new store, because the key (block, snapshot hash, pitch, prompt version) is already in the record.
 
 Because the pitch is part of every request, the text the learner sees changes when their mastery does, whether the explanation is fresh or reopened: a reopened one is labelled with the pitch it was written for, and the panel offers a fresh one when today's pitch differs.

@@ -30,15 +30,43 @@ ALTER TABLE school.conversations
   ADD CONSTRAINT conversations_kind_passage CHECK ((passage IS NULL) = (kind = 'explain'));
 ALTER TABLE school.conversations ALTER COLUMN kind DROP DEFAULT;
 
+-- Internal, for questions_mastery: true when `r` is a MasteryRollup as server/core/model.ts reads it:
+-- an object with a string key, the counts quizzes, notStarted, settling, holding and faded as
+-- non-negative safe integers, and strength null or a number from 0 to 1. Each CASE tests a value's
+-- type before casting it, so no evaluation order can reach a cast of the wrong type. Not granted.
+CREATE FUNCTION school.is_mastery_rollup(r jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = school, pg_temp
+RETURN coalesce(jsonb_typeof(r) = 'object' AND jsonb_typeof(r -> 'key') = 'string'
+  AND (SELECT bool_and(CASE WHEN jsonb_typeof(r -> k) = 'number'
+                            THEN (r ->> k)::numeric BETWEEN 0 AND 9007199254740991 AND (r ->> k)::numeric = trunc((r ->> k)::numeric)
+                            ELSE false END)
+       FROM unnest(ARRAY['quizzes', 'notStarted', 'settling', 'holding', 'faded']) k)
+  AND CASE jsonb_typeof(r -> 'strength') WHEN 'null' THEN true WHEN 'number' THEN (r ->> 'strength')::numeric BETWEEN 0 AND 1 ELSE false END,
+  false);
+
+-- Internal, for questions_mastery: true when `m` is an ExplainMastery as server/core/model.ts reads
+-- it: three rollups, scope, lesson and course, and evidence, at most 10,000 distinct positive safe
+-- integers. Every row the table takes reads back through the port, since one it could not parse
+-- would break its lesson's conversations for good. Not granted.
+CREATE FUNCTION school.is_explain_mastery(m jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = school, pg_temp
+RETURN coalesce(jsonb_typeof(m) = 'object'
+  AND school.is_mastery_rollup(m -> 'scope') AND school.is_mastery_rollup(m -> 'lesson') AND school.is_mastery_rollup(m -> 'course')
+  AND CASE WHEN jsonb_typeof(m -> 'evidence') = 'array' THEN
+        jsonb_array_length(m -> 'evidence') <= 10000
+        AND (SELECT bool_and(CASE WHEN jsonb_typeof(x) = 'number' THEN x::text ~ '^[1-9][0-9]{0,15}$' AND x::text::numeric <= 9007199254740991 ELSE false END)
+               AND count(DISTINCT x) = count(*)
+             FROM jsonb_array_elements(m -> 'evidence') x) IS NOT FALSE
+      ELSE false END,
+  false);
+
 ALTER TABLE school.questions
   ALTER COLUMN text DROP NOT NULL,
   -- Pitch in server/core/model.ts (RFC 8 Table 4.2).
   ADD COLUMN pitch text CONSTRAINT questions_pitch CHECK (pitch IN ('deeper', 'first', 'refresh', 'onward')),
   -- ExplainMastery in server/core/model.ts: the rollups of the scope, the lesson and the course, and
   -- the evidence seqs the scope's mastery cites.
-  ADD COLUMN mastery jsonb CONSTRAINT questions_mastery CHECK (mastery IS NULL OR coalesce(
-    jsonb_typeof(mastery) = 'object' AND jsonb_typeof(mastery -> 'scope') = 'object' AND jsonb_typeof(mastery -> 'lesson') = 'object'
-    AND jsonb_typeof(mastery -> 'course') = 'object' AND jsonb_typeof(mastery -> 'evidence') = 'array', false)),
+  ADD COLUMN mastery jsonb CONSTRAINT questions_mastery CHECK (mastery IS NULL OR school.is_explain_mastery(mastery)),
   ADD CONSTRAINT questions_request CHECK ((text IS NULL) = (pitch IS NOT NULL) AND (pitch IS NULL) = (mastery IS NULL));
 
 -- ask(conversation_id, question_id, encounter_id, block_id, passage, text, at) -> status
@@ -118,7 +146,8 @@ $$;
 --     follow-up is a question, through ask); or mastery's evidence holds anything but distinct
 --     positive integers that are each a row of the encounter's course's evidence (as a decision
 --     note's must be, 0004).
--- A malformed pitch or mastery raises on the tables' constraints and stores nothing, its exposure
+-- A malformed pitch or mastery (one the port's ExplainMastery could not read back) raises on the
+-- tables' constraints and stores nothing, its exposure
 -- and conversation included. It takes ask's advisory locks, in ask's order, so a request and a
 -- question under one id serialise; so it needs READ COMMITTED (0005).
 CREATE FUNCTION school.explain_more(p_conversation uuid, p_request uuid, p_encounter uuid, p_block text, p_pitch text, p_mastery jsonb,
@@ -158,10 +187,14 @@ BEGIN
   -- The evidence, when it is an array (anything else raises on questions_mastery below): distinct
   -- positive integers, each a row of this course's evidence. A row that exists now has a smaller seq
   -- than the request will take, so the evidence always precedes the request.
+  -- The CASE casts only an element already known to be one, so the order the conditions are
+  -- evaluated in cannot matter.
   IF jsonb_typeof(v_evidence) = 'array' AND (
        EXISTS (SELECT 1 FROM jsonb_array_elements(v_evidence) x WHERE jsonb_typeof(x) <> 'number' OR x::text !~ '^[1-9][0-9]{0,17}$')
        OR (SELECT count(DISTINCT x) FROM jsonb_array_elements(v_evidence) x) <> jsonb_array_length(v_evidence)
-       OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(v_evidence) x WHERE school.evidence_course(x::bigint) IS DISTINCT FROM e.course)) THEN
+       OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_evidence) x
+                  WHERE school.evidence_course(CASE WHEN jsonb_typeof(x) = 'number' AND x::text ~ '^[1-9][0-9]{0,17}$' THEN x::text::bigint END)
+                        IS DISTINCT FROM e.course)) THEN
     RETURN 'rejected';
   END IF;
 
