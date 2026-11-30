@@ -277,8 +277,10 @@ describe.skipIf(URL_ === undefined)("the migrate command on a real Postgres thro
       await db.unsafe("INSERT INTO school.course_removals (id, course, at) VALUES (gen_random_uuid(), 'course', now())");
       await db.unsafe(`INSERT INTO school.authoring_requests (id, course, base_install_id, text, skill_sha256, school_version, at)
         SELECT gen_random_uuid(), 'course', id, 'Add a lesson.', repeat('5', 64), '0.1.0', now() FROM school.course_installs WHERE course = 'course' ORDER BY seq LIMIT 1`);
-      await db.unsafe(`INSERT INTO school.conversations (conversation_id, course, lesson, block_id, passage, at)
-        VALUES (gen_random_uuid(), 'course', 'l1', 'b1', 'A passage.', now()), (gen_random_uuid(), 'course', 'l2', 'b1', 'Another.', now())`);
+      // A conversation names its kind (0018, flyingrobots/school#248); a rename moves both kinds.
+      await db.unsafe(`INSERT INTO school.conversations (conversation_id, course, lesson, block_id, kind, passage, at)
+        VALUES (gen_random_uuid(), 'course', 'l1', 'b1', 'ask', 'A passage.', now()), (gen_random_uuid(), 'course', 'l2', 'b1', 'ask', 'Another.', now()),
+               (gen_random_uuid(), 'course', 'l2', 'b1', 'explain', NULL, now())`);
       const r = await run(["--rename-course", "course=aion"], env);
       expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
       const out = validated(r.stdout);
@@ -289,7 +291,7 @@ describe.skipIf(URL_ === undefined)("the migrate command on a real Postgres thro
       expect(new Ajv2020({ strict: true }).compile(RENAMED_1_0_0)(out[1])).toBe(true);
       expect(out[2]).toMatchObject({ _schema: { id: "school.migrate.renamed.installs", version: "1.0.0" }, course_installs: 2, course_removals: 1 });
       expect(out[3]).toMatchObject({ _schema: { id: "school.migrate.renamed.authoring", version: "1.0.0" }, authoring_requests: 1 });
-      expect(out[4]).toMatchObject({ _schema: { id: "school.migrate.renamed.conversations", version: "1.0.0" }, conversations: 2 });
+      expect(out[4]).toMatchObject({ _schema: { id: "school.migrate.renamed.conversations", version: "1.0.0" }, conversations: 3 });
       expect(await db.unsafe("SELECT course, count(*)::int AS n FROM school.views GROUP BY 1 ORDER BY 1")).toEqual([
         { course: "aion", n: 2 }, { course: "bells", n: 1 }]);
       expect(await db.unsafe("SELECT rolcanlogin AS l FROM pg_roles WHERE rolname = 'school_app'")).toEqual([{ l: false }]);
@@ -301,7 +303,7 @@ describe.skipIf(URL_ === undefined)("the migrate command on a real Postgres thro
         "  and 2 installs, 1 removals",
         "  and 1 authoring requests",
       ]);
-      expect(human.stdout.split("\n")).toContain("  and 2 passage conversations");
+      expect(human.stdout.split("\n")).toContain("  and 3 conversations");
       // A course with none to move still prints the line, with 0.
       const none = validated((await run(["--rename-course", "bells=reef"], env)).stdout);
       expect(none.map((l) => l.event)).toEqual(["start", "renamed", "renamed_installs", "renamed_authoring", "renamed_conversations", "done"]);
