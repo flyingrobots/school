@@ -73,6 +73,10 @@ test("a request the table refuses stores no exposure and opens no conversation",
   expect(await counts(db)).toEqual({ conversations: 0, questions: 0, exposures: 0 });
   expect(await explain(db, { encounter: e, block: null })).toBe("rejected");
   expect(await explain(db, { encounter: e, mastery: { ...MASTERY, evidence: ["1"] } })).toBe("rejected");
+  // A seq cited twice is rejected by explain_more itself, before the table's check could raise.
+  const [opened] = (await as(db, "school_app", () => db.query<{ seq: number }>(
+    "SELECT seq::int AS seq FROM school.encounter_evidence($1) WHERE kind = 'encounter'", [e]))).rows;
+  expect(await explain(db, { encounter: e, mastery: { ...MASTERY, evidence: [opened!.seq, opened!.seq] } })).toBe("rejected");
   expect(await counts(db)).toEqual({ conversations: 0, questions: 0, exposures: 0 });
   expect(await explain(db, { encounter: e })).toBe("stored");
   expect(await counts(db)).toEqual({ conversations: 1, questions: 1, exposures: 1 });

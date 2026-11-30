@@ -541,7 +541,8 @@ export type ExplainMastery = z.infer<typeof ExplainMastery>;
  * conversation of kind `explain` on the block `blockId`, with no passage and no typed question.
  * `conversationId` and `requestId` are the caller's, so a resend is stored once; `requestId` names
  * the request as a question id names a question. `pitch` is the one the scope's counts choose
- * (Table 4.2), so the record never says an explanation was pitched to counts that choose another.
+ * (Table 4.2): the port refuses any other, so nothing it stores says an explanation was pitched to
+ * counts that choose another. The record itself does not check the pitch against the counts.
  */
 export const ExplainRequest = z.object({
   conversationId: uuid,
