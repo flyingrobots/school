@@ -78,6 +78,26 @@ test("a request the table refuses stores no exposure and opens no conversation",
   expect(await counts(db)).toEqual({ conversations: 1, questions: 1, exposures: 1 });
 });
 
+// Every row the table takes must read back through the port (ExplainMastery in server/core/model.ts):
+// the tables are append-only, so one row the read cannot parse would break the lesson's
+// conversations for good (flyingrobots/school#248, Baker Street F-1).
+test("the table refuses mastery the read could not parse, and stores nothing", async () => {
+  const db = await fresh();
+  const e = await tracked(db);
+  const { key: _key, ...counts0 } = MASTERY.scope;
+  for (const bad of [
+    { ...MASTERY, scope: {} }, { ...MASTERY, scope: counts0 }, { ...MASTERY, scope: { ...MASTERY.scope, settling: -1 } },
+    { ...MASTERY, scope: { ...MASTERY.scope, settling: 1.5 } }, { ...MASTERY, scope: { ...MASTERY.scope, quizzes: "2" } },
+    { ...MASTERY, lesson: { ...MASTERY.lesson, strength: 2 } }, { ...MASTERY, lesson: { ...MASTERY.lesson, strength: "0.5" } },
+    { ...MASTERY, course: { ...MASTERY.course, key: 7 } }, { ...MASTERY, course: { ...MASTERY.course, faded: null } },
+  ]) await expect(explain(db, { encounter: e, mastery: bad }), JSON.stringify(bad)).rejects.toThrow("questions_mastery");
+  expect(await counts(db)).toEqual({ conversations: 0, questions: 0, exposures: 0 });
+  // The boundaries the read accepts: zero counts, strength 0, 1 or null.
+  for (const strength of [0, 1, null, 0.25]) {
+    expect(await explain(db, { encounter: e, mastery: { ...MASTERY, scope: { ...MASTERY.scope, strength } } })).toBe("stored");
+  }
+});
+
 test("a request's exposure is an ai-help exposure of its own encounter, with a smaller seq, and its conversation is an explain one with no passage", async () => {
   const db = await fresh();
   const e = await tracked(db);
