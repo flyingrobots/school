@@ -180,6 +180,7 @@ Practical notes for anyone — human or agent — changing the framework.
   announces its port in `bridge.listening`; School refuses `PORT=0`, so the helper probes a free port
   and retries a start that exits with EADDRINUSE (flyingrobots/school#82). Start the bridge first
   when School needs its URL.
+- The helper waits up to 60 s for a started process to answer (`READY_MS`), so a loaded machine slows a test rather than failing it; a process that exits fails at once. Set `SCHOOL_TEST_READY_MS` (milliseconds) to change the wait, for example lower to surface a hung start sooner (flyingrobots/school#442).
 - A browser test closes its context with `close` from `web/test/routes.ts`, never `context.close()`.
   Its pages' `/api` requests are answered by route handlers that fetch from School, and a context
   closed while one is still running (the lesson a link has just opened, the sidebar's course list)
