@@ -5,7 +5,7 @@
 import { expect, test } from "bun:test";
 import {
   ExposureKind, type AskQuestion, type AuthoringDecision, type AuthoringDraft, type AuthoringRequest, type Block, type CourseInstall, type DecisionNoteInput, type DueItem, type GradingRecord,
-  type InstalledCourse, type LessonHelp, type Mastery, type ReplyRecord, type RecordedDecision, type RecordedDraft, type RecordedRequest,
+  type ExplainRequest, type InstalledCourse, type LessonHelp, type Mastery, type MasteryRollup, type ReplyRecord, type RecordedDecision, type RecordedDraft, type RecordedRequest,
 } from "../core/model.ts";
 import type { LearningRecord } from "../core/ports.ts";
 
@@ -1453,9 +1453,9 @@ export function learningRecordContract(name: string, make: () => Promise<Learnin
     const [helped] = await rowsOf(r, e.id, "exposure", null);
     const [c] = await r.lessonConversations("c", "l1");
     expect(c).toEqual({
-      conversationId: q.conversationId, blockId: "p1", passage: "the metal vibrates", seq: expect.any(Number), at: at(1),
+      kind: "ask", conversationId: q.conversationId, blockId: "p1", passage: "the metal vibrates", seq: expect.any(Number), at: at(1),
       questions: [{
-        questionId: q.questionId, encounterId: e.id, text: "Why does metal vibrate?", seq: expect.any(Number), exposureSeq: helped!, at: at(1),
+        questionId: q.questionId, encounterId: e.id, text: "Why does metal vibrate?", pitch: null, mastery: null, seq: expect.any(Number), exposureSeq: helped!, at: at(1),
         reply: asStored(answered(q.questionId), at(2)),
       }],
     });
@@ -1676,6 +1676,204 @@ export function learningRecordContract(name: string, make: () => Promise<Learnin
       const seqs = c.questions.map((q) => q.seq);
       expect(seqs).toEqual([...seqs].sort((x, y) => x - y));
     }
+  });
+
+  // ---- Explanations kept in the record (RFC 8 §4.5, Table 4.5; flyingrobots/school#248) ----------
+  // An Explain more request opens an `explain` conversation on a block, with no passage and no text,
+  // and is stored with its pitch, its mastery and its own `ai-help` exposure in one write, before any
+  // model is asked. Oracle: RFC 8 Table 4.5 for the shape and the statuses, and RFC 8 §4.4 (RFC 6
+  // §5.1 applied as written) for the aid.
+
+  const ex = (title: string, fn: (r: LearningRecord) => Promise<void>) => t(`explanations: ${title}`, fn);
+  const explainPage = lesson("l1", [{ type: "section", id: "s1", title: "Bells", children: [prose("p1"), quiz("q1"), quiz("q2")] }, explain]);
+  const rolled = (key: string, o: Partial<MasteryRollup> = {}): MasteryRollup =>
+    ({ key, quizzes: 2, notStarted: 2, settling: 0, holding: 0, faded: 0, strength: 0, ...o });
+  /** A first look at s1: nothing in its scope answered yet, so the pitch is `first` (RFC 8 Table 4.2). */
+  const request = (encounterId: string, o: Partial<ExplainRequest> = {}): ExplainRequest => ({
+    conversationId: uuid(), requestId: uuid(), encounterId, blockId: "s1", pitch: "first",
+    mastery: { scope: rolled("scope"), lesson: rolled("lesson"), course: rolled("course", { quizzes: 5, notStarted: 5 }), evidence: [] }, ...o,
+  });
+  /** `request`, pitched `deeper` to a scope with one quiz still settling, citing `evidence`. */
+  const settlingRequest = (encounterId: string, evidence: number[]): ExplainRequest => request(encounterId, {
+    pitch: "deeper",
+    mastery: { scope: rolled("scope", { notStarted: 1, settling: 1, strength: 0.5 }), lesson: rolled("lesson", { notStarted: 1, settling: 1, strength: 0.5 }),
+      course: rolled("course", { quizzes: 5, notStarted: 4, settling: 1, strength: 0.2 }), evidence },
+  });
+
+  ex("golden: an explain request round-trips as an explain conversation with no passage, its pitch, its mastery and its own ai-help exposure", async (r) => {
+    const e = await tracked(r, explainPage);
+    const q = request(e.id);
+    expect(await r.explainMore(q, at(1))).toEqual({ status: "stored" });
+    expect(await r.recordReply(answered(q.requestId, "Bells ring because..."), at(2))).toEqual({ status: "stored" });
+    const [helped] = await rowsOf(r, e.id, "exposure", null);
+    const [c] = await r.lessonConversations("c", "l1");
+    expect(c).toEqual({
+      kind: "explain", conversationId: q.conversationId, blockId: "s1", passage: null, seq: expect.any(Number), at: at(1),
+      questions: [{
+        questionId: q.requestId, encounterId: e.id, text: null, pitch: "first", mastery: q.mastery, seq: expect.any(Number), exposureSeq: helped!, at: at(1),
+        reply: asStored(answered(q.requestId, "Bells ring because..."), at(2)),
+      }],
+    });
+    // The record's order: the conversation, then the request's exposure, then the request, then its reply.
+    const stored = c!.questions[0]!;
+    expect([c!.seq < helped!, helped! < stored.seq, stored.seq < stored.reply!.seq]).toEqual([true, true, true]);
+  });
+
+  ex("an ask conversation reads back as kind ask, its questions with no pitch and no mastery", async (r) => {
+    const e = await tracked(r, passagePage);
+    await r.ask(opening(e.id), at(1));
+    const [c] = await r.lessonConversations("c", "l1");
+    expect([c!.kind, c!.passage, c!.questions.map((x) => [x.text, x.pitch, x.mastery])])
+      .toEqual(["ask", "the metal vibrates", [["Why does metal vibrate?", null, null]]]);
+  });
+
+  ex("a request is stored once: a resend is a duplicate, whatever its time, and stores no second exposure", async (r) => {
+    const e = await tracked(r, explainPage);
+    const q = request(e.id);
+    expect(await r.explainMore(q, at(1))).toEqual({ status: "stored" });
+    for (let i = 0; i < 3; i++) expect(await r.explainMore(q, at(2 + i))).toEqual({ status: "duplicate" });
+    const read = await r.lessonConversations("c", "l1");
+    expect(read.map((c) => c.questions.map((x) => x.questionId))).toEqual([[q.requestId]]);
+    expect(read[0]!.questions[0]!.at).toBe(at(1));
+    expect(await rowsOf(r, e.id, "exposure", null)).toHaveLength(1);
+  });
+
+  ex("a request id holding another request or a question is a conflict; the first stands and nothing more is stored", async (r) => {
+    const e = await tracked(r, explainPage);
+    const other = await r.openEncounter({ course: "c", lesson: "l1", page: explainPage, now: at(10 * RESUME_WINDOW_MS), aidTracking: 1 });
+    expect(other.id).not.toBe(e.id);
+    const q = request(e.id);
+    await r.explainMore(q, at(1));
+    const asked = opening(e.id, { blockId: "p1" });
+    await r.ask(asked, at(2));
+    for (const changed of [
+      { ...q, blockId: "q1" }, { ...q, encounterId: other.id }, { ...q, conversationId: uuid() },
+      { ...settlingRequest(e.id, []), conversationId: q.conversationId, requestId: q.requestId },
+      { ...q, mastery: { ...q.mastery, course: rolled("course", { quizzes: 6, notStarted: 6 }) } },
+      { ...request(e.id), requestId: asked.questionId }, // an ask question's id
+    ]) expect(await r.explainMore(changed, at(3)), JSON.stringify(changed).slice(0, 160)).toEqual({ status: "conflict" });
+    // A question under the request's id is a conflict too.
+    expect(await r.ask(opening(e.id, { questionId: q.requestId }), at(4))).toEqual({ status: "conflict" });
+    expect((await r.lessonConversations("c", "l1")).map((c) => [c.kind, c.questions.map((x) => x.questionId)]))
+      .toEqual([["explain", [q.requestId]], ["ask", [asked.questionId]]]);
+    expect(await rowsOf(r, e.id, "exposure", null)).toHaveLength(2);
+    expect((await r.encounterEvidence(other.id)).map((x) => x.kind)).toEqual(["encounter"]);
+  });
+
+  ex("the request's exposure has a smaller seq than any later answer, and makes every quiz and explanation in the encounter aided; an earlier answer is not", async (r) => {
+    const e = await tracked(r, explainPage);
+    const before = uuid();
+    await r.submit({ submissionId: before, encounterId: e.id, blockId: "q1", choiceId: "wrong", ms: 1 }, at(1));
+    const q = request(e.id, { blockId: "q2" });
+    expect(await r.explainMore(q, at(2))).toEqual({ status: "stored" });
+    const after = [uuid(), uuid()];
+    await r.submit({ submissionId: after[0]!, encounterId: e.id, blockId: "q1", choiceId: "right", ms: 1 }, at(3));
+    await r.submit({ submissionId: after[1]!, encounterId: e.id, blockId: "q2", choiceId: "right", ms: 1 }, at(4));
+    const said = uuid();
+    await r.saveExplanation({ submissionId: said, encounterId: e.id, blockId: "e1", text: "Because.", ms: 1 }, at(5));
+    const [exposureSeq] = await rowsOf(r, e.id, "exposure", null);
+    const [c] = await r.lessonConversations("c", "l1");
+    expect(c!.questions[0]!.exposureSeq).toBe(exposureSeq!);
+    const later = [...await rowsOf(r, e.id, "answer", "q1"), ...await rowsOf(r, e.id, "answer", "q2"), ...await rowsOf(r, e.id, "explanation", "e1")].slice(1);
+    expect(later).toHaveLength(3);
+    expect(later.every((seq) => exposureSeq! < seq)).toBe(true);
+    // The explanation was about q2, yet the exposure is the whole encounter's: q1 is aided too.
+    expect([await r.aid(before), await r.aid(after[0]!), await r.aid(after[1]!), await r.aid(said)])
+      .toEqual(["no-recorded-aid", "aided", "aided", "aided"]);
+  });
+
+  ex("a request in an untracked or unknown encounter, or on a block not in the encounter's snapshot, is rejected and stores nothing", async (r) => {
+    const untracked = await r.openEncounter({ course: "c", lesson: "l1", page: explainPage, now: at(0), aidTracking: null });
+    expect(await r.explainMore(request(untracked.id), at(1))).toEqual({ status: "rejected" });
+    expect(await r.explainMore(request(uuid()), at(2))).toEqual({ status: "rejected" });
+    const e = await tracked(r, explainPage, at(10 * RESUME_WINDOW_MS));
+    expect(await r.explainMore(request(e.id, { blockId: "nowhere" }), at(10 * RESUME_WINDOW_MS + 1))).toEqual({ status: "rejected" });
+    // The page is not a block of itself, and a choice is not a block.
+    expect(await r.explainMore(request(e.id, { blockId: "l1" }), at(10 * RESUME_WINDOW_MS + 2))).toEqual({ status: "rejected" });
+    expect(await r.explainMore(request(e.id, { blockId: "right" }), at(10 * RESUME_WINDOW_MS + 3))).toEqual({ status: "rejected" });
+    expect(await r.lessonConversations("c", "l1")).toEqual([]);
+    expect([...await rowsOf(r, untracked.id, "exposure", null), ...await rowsOf(r, e.id, "exposure", null)]).toEqual([]);
+    // Any other block of the lesson may be explained: a section, prose, a quiz, an explain block.
+    for (const [k, block] of ["s1", "p1", "q1", "e1"].entries()) {
+      expect(await r.explainMore(request(e.id, { blockId: block }), at(10 * RESUME_WINDOW_MS + 4 + k)), block).toEqual({ status: "stored" });
+    }
+    expect((await r.lessonConversations("c", "l1")).map((c) => [c.kind, c.blockId])).toEqual([["explain", "s1"], ["explain", "p1"], ["explain", "q1"], ["explain", "e1"]]);
+  });
+
+  ex("a request opens its conversation: one naming a conversation already in the record, ask or explain, is rejected and stores nothing", async (r) => {
+    const e = await tracked(r, explainPage);
+    const first = request(e.id);
+    await r.explainMore(first, at(1));
+    const asked = opening(e.id);
+    await r.ask(asked, at(2));
+    expect(await r.explainMore(request(e.id, { conversationId: first.conversationId }), at(3))).toEqual({ status: "rejected" });
+    expect(await r.explainMore(request(e.id, { conversationId: asked.conversationId }), at(4))).toEqual({ status: "rejected" });
+    expect((await r.lessonConversations("c", "l1")).map((c) => c.questions.length)).toEqual([1, 1]);
+    expect(await rowsOf(r, e.id, "exposure", null)).toHaveLength(2);
+  });
+
+  ex("a request's evidence must be rows of the encounter's course; the seqs the mastery cites are stored as given", async (r) => {
+    const e = await tracked(r, explainPage);
+    await answer(r, e.id, "q1", "wrong", at(1));
+    const [wrong] = await rowsOf(r, e.id, "answer", "q1");
+    const elsewhere = await r.openEncounter({ course: "d", lesson: "l1", page: explainPage, now: at(2), aidTracking: 1 });
+    await answer(r, elsewhere.id, "q1", "right", at(3));
+    const [foreign] = await rowsOf(r, elsewhere.id, "answer", "q1");
+    expect(await r.explainMore(settlingRequest(e.id, [wrong!, foreign!]), at(4))).toEqual({ status: "rejected" });
+    expect(await r.explainMore(settlingRequest(e.id, [wrong!, 999_999_999]), at(5))).toEqual({ status: "rejected" });
+    expect(await r.lessonConversations("c", "l1")).toEqual([]);
+    expect(await rowsOf(r, e.id, "exposure", null)).toEqual([]);
+    const q = settlingRequest(e.id, [wrong!]);
+    expect(await r.explainMore(q, at(6))).toEqual({ status: "stored" });
+    const [c] = await r.lessonConversations("c", "l1");
+    expect(c!.questions[0]!.mastery).toEqual(q.mastery);
+    expect([c!.questions[0]!.pitch, wrong! < c!.questions[0]!.seq]).toEqual(["deeper", true]);
+  });
+
+  ex("a question follows up an explanation in its conversation with no passage, and is read after the request", async (r) => {
+    const e = await tracked(r, explainPage);
+    const q = request(e.id);
+    await r.explainMore(q, at(1));
+    await r.recordReply(answered(q.requestId, "Bells ring because..."), at(2));
+    expect(await r.ask({ ...followUp(e.id, q.conversationId), blockId: "p1", passage: "the metal vibrates" }, at(3))).toEqual({ status: "rejected" });
+    const f = followUp(e.id, q.conversationId, "And the pitch?");
+    expect(await r.ask(f, at(4))).toEqual({ status: "stored" });
+    const [c] = await r.lessonConversations("c", "l1");
+    expect([c!.kind, c!.passage]).toEqual(["explain", null]);
+    expect(c!.questions.map((x) => [x.questionId, x.text, x.pitch])).toEqual([[q.requestId, null, "first"], [f.questionId, "And the pitch?", null]]);
+    expect(await rowsOf(r, e.id, "exposure", null)).toEqual(c!.questions.map((x) => x.exposureSeq));
+  });
+
+  ex("a malformed request is refused and stores neither it nor an exposure", async (r) => {
+    const e = await tracked(r, explainPage);
+    const q = request(e.id);
+    for (const bad of [
+      { ...q, pitch: "onward" }, { ...q, pitch: "louder" }, { ...q, requestId: "not-a-uuid" }, { ...q, blockId: "" },
+      { ...q, mastery: { ...q.mastery, evidence: [0] } }, { ...q, mastery: { ...q.mastery, evidence: [7, 7] } },
+      { ...q, mastery: { scope: q.mastery.scope, lesson: q.mastery.lesson, evidence: [] } },
+      { ...q, mastery: { ...q.mastery, scope: { ...q.mastery.scope, settling: -1 } } },
+    ] as ExplainRequest[]) await expect(r.explainMore(bad, at(1)), JSON.stringify(bad).slice(0, 160)).rejects.toThrow();
+    expect(await r.lessonConversations("c", "l1")).toEqual([]);
+    expect(await rowsOf(r, e.id, "exposure", null)).toEqual([]);
+  });
+
+  // Stress: many requests at once in one encounter. Oracle: RFC 8 Table 4.5 and RFC 6 §5.1: each
+  // request opens its own conversation once, with its own exposure before it. The proof that the
+  // calls overlap is the race in bunsql.concurrency.test.ts.
+  ex("many requests at once in one encounter are each stored once, with their own exposure before them, and read in seq order", async (r) => {
+    const e = await tracked(r, explainPage);
+    const all = Array.from({ length: 12 }, () => request(e.id));
+    const told = await Promise.all([...all, ...all.slice(0, 4)].map((q, k) => r.explainMore(q, at(1 + k))));
+    expect(told.filter((x) => x.status === "stored")).toHaveLength(12);
+    expect(told.filter((x) => x.status === "duplicate")).toHaveLength(4);
+    const read = await r.lessonConversations("c", "l1");
+    expect(read.map((c) => c.conversationId).sort()).toEqual(all.map((q) => q.conversationId).sort());
+    const exposures = await rowsOf(r, e.id, "exposure", null);
+    expect(new Set(read.map((c) => c.questions[0]!.exposureSeq))).toEqual(new Set(exposures));
+    expect(exposures).toHaveLength(12);
+    const seqs = read.map((c) => c.seq);
+    expect(seqs).toEqual([...seqs].sort((x, y) => x - y));
+    expect(read.every((c) => c.questions.length === 1 && c.seq < c.questions[0]!.exposureSeq && c.questions[0]!.exposureSeq < c.questions[0]!.seq)).toBe(true);
   });
 
   // ---- Installed courses (RFC 7 §7; flyingrobots/school#232) ----------------------------------

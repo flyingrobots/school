@@ -258,6 +258,10 @@ export function postgresRecord(sql: Sql): LearningRecord {
       return AskResult.parse({ status: await value("ask", q.conversationId, q.questionId, q.encounterId, q.blockId, q.passage, q.text, now) });
     },
 
+    explainMore: async () => {
+      throw new Error("not implemented: school.explain_more (flyingrobots/school#248)");
+    },
+
     // sources and usage go as values for their jsonb parameters, like a grading's sources.
     recordReply: async (input, now) => {
       const r = ReplyRecord.parse(input);
