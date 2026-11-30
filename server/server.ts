@@ -908,7 +908,7 @@ const http = Bun.serve({
     if (pathname === "/api/review") return reviewJson(url.searchParams);
     if (pathname === "/api/activity") return activityJson(url.searchParams);
     if (pathname === "/api/showcase") return showcaseJson();
-    // A lesson's conversations about its passages (RFC 6 Table 5.4), from the record.
+    // A lesson's conversations, about a passage or an explanation (RFC 6 Table 5.4, RFC 8 Table 4.5), from the record.
     const talk = /^\/api\/courses\/([a-z0-9][a-z0-9-]*)\/lessons\/([\w-]+)\/conversations$/.exec(pathname);
     if (talk !== null) {
       const found = (await registry.current()).find(talk[1]!);

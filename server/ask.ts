@@ -336,6 +336,11 @@ export async function askRoute(deps: AskDeps, body: unknown): Promise<Response> 
 
   // The conversation as the record holds it now: the passage a later question shares, and the turns before this one.
   const existing = (await deps.school.lessonConversations(course, lesson)).find((x) => x.conversationId === q.conversationId);
+  // A question that follows an explanation up is RFC 8 step 8 (flyingrobots/school#255); until then
+  // this route continues only a conversation about a passage, though the record would store one.
+  if (existing?.kind === "explain") {
+    return json({ status: "invalid", error: "Questions about an explanation aren't here yet. Would you like to select a passage of the lesson and ask about it?" }, 400);
+  }
 
   // The passage: a first question's, checked against the lesson as written; a later one's, the conversation's.
   let passage: string;

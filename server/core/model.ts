@@ -2,6 +2,7 @@
 // Every value that crosses a port or arrives over HTTP is parsed by one of these. Until
 // Wesley's Zod emitter exists, they are written by hand to match the declared shapes.
 import { z } from "zod";
+import { choosePitch } from "./explain-pitch.ts";
 
 export type NestNode = { label: string; atoms: string[]; edge?: string; children: NestNode[] };
 export const NestNode: z.ZodType<NestNode> = z.lazy(() =>
@@ -519,17 +520,72 @@ export const Reply = z.discriminatedUnion("status", [
 ]);
 export type Reply = z.infer<typeof Reply>;
 
-/** A question as stored: its encounter, its own `ai-help` exposure, and its reply or null. */
-export const ConversationQuestion = z.object({
-  questionId: z.string(), encounterId: z.string(), text: z.string(), seq: Seq, exposureSeq: Seq, at: timestamp, reply: Reply.nullable(),
+// ---- Explanations kept in the record (RFC 8 §4.5, Table 4.5; flyingrobots/school#248) ----------
+
+/**
+ * What an explanation was pitched to (RFC 8 §4.1, §4.2): the rollup of the block's scope, of its
+ * lesson and of its course at the time asked, and `evidence`, the distinct seqs `school.mastery`
+ * cites for the scope's quizzes, each a row of the course's evidence. Kept with the request, so a
+ * later reader of the record can see why it was pitched as it was, as a decision note can.
+ */
+export const ExplainMastery = z.object({
+  scope: MasteryRollup,
+  lesson: MasteryRollup,
+  course: MasteryRollup,
+  evidence: z.array(Seq).max(10_000).refine((e) => new Set(e).size === e.length, { message: "each seq is cited once" }),
 });
+export type ExplainMastery = z.infer<typeof ExplainMastery>;
+
+/**
+ * An Explain more request, to store before any model is asked (RFC 8 §4.3, §4.5). It opens a new
+ * conversation of kind `explain` on the block `blockId`, with no passage and no typed question.
+ * `conversationId` and `requestId` are the caller's, so a resend is stored once; `requestId` names
+ * the request as a question id names a question. `pitch` is the one the scope's counts choose
+ * (Table 4.2): the port refuses any other, so nothing it stores says an explanation was pitched to
+ * counts that choose another. The record itself does not check the pitch against the counts.
+ */
+export const ExplainRequest = z.object({
+  conversationId: uuid,
+  requestId: uuid,
+  encounterId: uuid,
+  blockId,
+  pitch: Pitch,
+  mastery: ExplainMastery,
+}).refine((r) => r.pitch === choosePitch(r.mastery.scope), { message: "is the pitch the scope's counts choose (RFC 8 Table 4.2)", path: ["pitch"] });
+export type ExplainRequest = z.infer<typeof ExplainRequest>;
+
+/**
+ * `stored`: the request, its new `explain` conversation and its `ai-help` exposure, in one write.
+ * `duplicate`: this request id already holds this same request. `conflict`: it holds another (or a
+ * question); the first stands. `rejected`: nothing stored, because the encounter does not exist or
+ * does not track aid, its snapshot has no such block, the conversation id is already taken, or a
+ * cited evidence seq is not a row of the encounter's course's evidence.
+ */
+export const ExplainResult = z.object({ status: z.enum(["stored", "duplicate", "conflict", "rejected"]) });
+export type ExplainResult = z.infer<typeof ExplainResult>;
+
+const turnFields = { questionId: z.string(), encounterId: z.string(), seq: Seq, exposureSeq: Seq, at: timestamp, reply: Reply.nullable() };
+
+/** A question as stored: its text, its encounter, its own `ai-help` exposure, and its reply or null. */
+export const ConversationQuestion = z.object({ ...turnFields, text: z.string(), pitch: z.null(), mastery: z.null() });
 export type ConversationQuestion = z.infer<typeof ConversationQuestion>;
 
-/** A conversation as stored: the passage it is anchored to, and its questions in `seq` order. */
-export const Conversation = z.object({
-  conversationId: z.string(), blockId: z.string(), passage: z.string(), seq: Seq, at: timestamp,
-  questions: z.array(ConversationQuestion),
-});
+/** The request that opens an `explain` conversation, as stored: no text, the pitch and mastery it was written for. */
+export const ConversationExplainRequest = z.object({ ...turnFields, text: z.null(), pitch: Pitch, mastery: ExplainMastery });
+export type ConversationExplainRequest = z.infer<typeof ConversationExplainRequest>;
+
+const conversationFields = { conversationId: z.string(), blockId: z.string(), seq: Seq, at: timestamp };
+
+/**
+ * A conversation as stored, and its turns in `seq` order. An `ask` conversation is anchored to a
+ * passage and holds questions. An `explain` one is anchored to a block alone (`passage` null): its
+ * first turn is the Explain more request, and any later one a question that follows it up.
+ */
+export const Conversation = z.discriminatedUnion("kind", [
+  z.object({ ...conversationFields, kind: z.literal("ask"), passage: z.string(), questions: z.array(ConversationQuestion) }),
+  z.object({ ...conversationFields, kind: z.literal("explain"), passage: z.null(),
+    questions: z.array(z.union([ConversationExplainRequest, ConversationQuestion])) }),
+]);
 export type Conversation = z.infer<typeof Conversation>;
 
 // ---- Authoring (RFC 9 §5.5; flyingrobots/school#258) ---------------------------------------------

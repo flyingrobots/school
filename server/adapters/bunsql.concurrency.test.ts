@@ -13,7 +13,7 @@
 // Bun.SQL tests it needs SCHOOL_TEST_POSTGRES_URL and skips without it; CI provides one, and its
 // gate (server/testing/postgres-gate.ts) fails the build if any test here skipped or failed.
 import { describe, expect, test } from "bun:test";
-import type { AskQuestion, Block, CourseInstall, SubmitResult } from "../core/model.ts";
+import type { AskQuestion, Block, CourseInstall, ExplainRequest, SubmitResult } from "../core/model.ts";
 import type { LearningRecord } from "../core/ports.ts";
 import { scratchPostgres, TEST_POSTGRES_URL as URL_ } from "../testing/postgres.ts";
 import { APP } from "./database.ts";
@@ -449,6 +449,43 @@ describe.skipIf(URL_ === undefined)("Bun.SQL concurrency on a real Postgres (SCH
     }
   }, SLOW);
 
+  // Explanations (RFC 8 Table 4.5; flyingrobots/school#248): explain_more takes ask's two advisory
+  // locks, conversation then request, so a request resent at the same moment is stored once with one
+  // exposure, and two requests under one id store the first.
+  const rolledRow = (key: string) => ({ key, quizzes: 0, notStarted: 0, settling: 0, holding: 0, faded: 0, strength: null });
+  const explainRequest = (encounterId: string, requestId = uuid(), blockId = "q1"): ExplainRequest => ({
+    conversationId: uuid(), requestId, encounterId, blockId, pitch: "first",
+    mastery: { scope: rolledRow("scope"), lesson: rolledRow("lesson"), course: rolledRow("course"), evidence: [] },
+  });
+  const doExplain = (r: LearningRecord, q: ExplainRequest) => (): Promise<Told> => r.explainMore(q, NOW);
+
+  test(`the same explain request twice at once: one stored and one duplicate, with one exposure (${REPS} times)`, async () => {
+    const s = await setup(2);
+    for (let i = 0; i < REPS; i++) {
+      const e = await open(s.record, `l${i}`);
+      const q = explainRequest(e.id);
+      const { results, waiting } = await race(s, "school.questions", "explain_more", [doExplain(s.record, q), doExplain(s.record, q)]);
+      expect(waiting.size).toBe(2);
+      expect(values(results).map((x) => x.status).sort()).toEqual(["duplicate", "stored"]);
+      expect((await asked(s.admin, e.id)).map((x) => x.question_id)).toEqual([q.requestId]);
+      expect(await helps(s.admin, e.id)).toBe(1);
+    }
+  }, SLOW);
+
+  test(`one request id for two explain requests at once: one stored and one conflict, with one exposure (${REPS} times)`, async () => {
+    const s = await setup(2);
+    for (let i = 0; i < REPS; i++) {
+      const e = await open(s.record, `l${i}`);
+      const id = uuid();
+      const { results, waiting } = await race(s, "school.questions", "explain_more",
+        [doExplain(s.record, explainRequest(e.id, id, "q1")), doExplain(s.record, explainRequest(e.id, id, "e1"))]);
+      expect(waiting.size).toBe(2);
+      expect(values(results).map((x) => x.status).sort()).toEqual(["conflict", "stored"]);
+      expect((await asked(s.admin, e.id)).map((x) => x.question_id)).toEqual([id]);
+      expect(await helps(s.admin, e.id)).toBe(1);
+    }
+  }, SLOW);
+
   test(`the same reply twice at once: one stored and one duplicate, one row (${REPS} times)`, async () => {
     const s = await setup(2);
     for (let i = 0; i < REPS; i++) {
@@ -527,6 +564,15 @@ describe.skipIf(URL_ === undefined)("Bun.SQL concurrency on a real Postgres (SCH
       await expect(rr.recordReply({ questionId: q.questionId, status: "failed", text: "", error: "x", sources: [], agent: null, model: null, usage: null }, NOW))
         .rejects.toThrow(/READ COMMITTED/);
       expect((await s.admin.unsafe("SELECT count(*)::int AS n FROM school.replies"))[0].n).toBe(0);
+    }, SLOW);
+
+    test("explain_more refuses to run under it, and stores nothing", async () => {
+      const s = await setup(1);
+      const rr = postgresRecord(repeatableRead(s.pool));
+      const e = await open(s.record, "l");
+      await expect(rr.explainMore(explainRequest(e.id), NOW)).rejects.toThrow(/READ COMMITTED/);
+      expect((await s.admin.unsafe("SELECT count(*)::int AS n FROM school.exposures"))[0].n).toBe(0);
+      expect((await s.admin.unsafe("SELECT count(*)::int AS n FROM school.conversations"))[0].n).toBe(0);
     }, SLOW);
 
     test("request_authoring, record_draft and decide_draft refuse to run under it, and store nothing", async () => {

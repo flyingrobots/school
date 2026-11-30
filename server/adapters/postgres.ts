@@ -13,7 +13,7 @@
 import { z } from "zod";
 import {
   AuthoringDecision, AuthoringDraft, AuthoringRequest, AuthoringResult, DecisionResult, DraftResult, RecordedRequest, CourseProgress,
-  AskQuestion, AskResult, Conversation, ReplyRecord, ReplyResult, CourseInstall, Aid, Block, DecisionNote, InstallResult, InstalledCourse, RemovalResult, TrustResult, DecisionNoteResult, DueItem, Encounter, EvidenceKind, EvidenceRow, ExplanationState, ExposureResult, Grading,
+  AskQuestion, AskResult, Conversation, ExplainRequest, ExplainResult, ReplyRecord, ReplyResult, CourseInstall, Aid, Block, DecisionNote, InstallResult, InstalledCourse, RemovalResult, TrustResult, DecisionNoteResult, DueItem, Encounter, EvidenceKind, EvidenceRow, ExplanationState, ExposureResult, Grading,
   Findings, LastStudied, LatestFeedback, LessonProgress, Mastery, MasteryRollup, Recorded, SaveResult, Seq, StudyDay, SubmitResult, type ExplainBlock,
 } from "../core/model.ts";
 import type { LearningRecord } from "../core/ports.ts";
@@ -256,6 +256,13 @@ export function postgresRecord(sql: Sql): LearningRecord {
     ask: async (input, now) => {
       const q = AskQuestion.parse(input);
       return AskResult.parse({ status: await value("ask", q.conversationId, q.questionId, q.encounterId, q.blockId, q.passage, q.text, now) });
+    },
+
+    // Parsed first, as ask is: a request whose pitch is not the one its counts choose never reaches
+    // the record. mastery goes as a value for its jsonb parameter.
+    explainMore: async (input, now) => {
+      const q = ExplainRequest.parse(input);
+      return ExplainResult.parse({ status: await value("explain_more", q.conversationId, q.requestId, q.encounterId, q.blockId, q.pitch, q.mastery, now) });
     },
 
     // sources and usage go as values for their jsonb parameters, like a grading's sources.

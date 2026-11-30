@@ -111,6 +111,26 @@ export interface ExplainBlock {
   sources: Source[];
 }
 
+export interface ExplainMastery {
+  scope: MasteryRollup;
+  lesson: MasteryRollup;
+  course: MasteryRollup;
+  evidence: number[];
+}
+
+export interface ExplainRequest {
+  conversationId: string;
+  requestId: string;
+  encounterId: string;
+  blockId: string;
+  pitch: Pitch;
+  mastery: ExplainMastery;
+}
+
+export interface ExplainResult {
+  status: StoreStatus;
+}
+
 export type ExplainType = "explain";
 
 export interface ExplanationState {
@@ -235,6 +255,8 @@ export interface NoteRefused {
 }
 
 export type NoteRefusedStatus = "conflict" | "rejected";
+
+export type Pitch = "deeper" | "first" | "refresh" | "onward";
 
 export interface ProseBlock {
   type: ProseType;

@@ -135,6 +135,7 @@ export const GRANTED_FUNCTIONS: readonly string[] = [
   "school.encounter_decision_notes(uuid)",
   "school.encounter_evidence(uuid)",
   "school.encounter_explanations(uuid)",
+  "school.explain_more(uuid,uuid,uuid,text,text,jsonb,timestamp with time zone)",
   "school.explanation(uuid)",
   "school.install_course(uuid,text,text,text,text,text,text,text,integer,uuid,uuid,timestamp with time zone)",
   "school.installed_courses()",

@@ -16,7 +16,7 @@ setDefaultTimeout(30_000); // PGlite starts a whole Postgres in process.
 /** The functions the port calls: every one granted to school_app. */
 const PORT_FUNCTIONS = [
   "ask", "choice_decision_notes", "choose_course_trust", "choose_time_zone", "course_authoring", "course_progress", "decide_draft", "due_review", "encounter_answers",
-  "encounter_decision_notes", "encounter_evidence", "encounter_explanations", "explanation", "install_course", "installed_courses", "last_studied", "latest_feedback",
+  "encounter_decision_notes", "encounter_evidence", "encounter_explanations", "explain_more", "explanation", "install_course", "installed_courses", "last_studied", "latest_feedback",
   "lesson_conversations", "lesson_progress", "mastery", "mastery_rollup", "open_encounter", "open_lesson_encounter", "record_decision_note", "record_draft", "record_exposure",
   "record_grading", "record_lesson_help", "record_reply", "record_view", "remove_installed_course", "request_authoring", "save_explanation", "study_days", "submission_aid", "submit",
   "time_zone",
@@ -138,6 +138,9 @@ test("every port method is one call of its function, as school_app", async () =>
   const questionId = crypto.randomUUID();
   await r.ask({ conversationId: crypto.randomUUID(), questionId, encounterId: e.id, blockId: "q1", passage: "?", text: "Why?" }, "2026-11-21T10:00:07.000Z");
   await r.recordReply({ questionId, status: "failed", text: "", error: "down", sources: [], agent: null, model: null, usage: null }, "2026-11-21T10:00:08.000Z");
+  const rolled = (key: string) => ({ key, quizzes: 1, notStarted: 1, settling: 0, holding: 0, faded: 0, strength: 0 });
+  await r.explainMore({ conversationId: crypto.randomUUID(), requestId: crypto.randomUUID(), encounterId: e.id, blockId: "q1", pitch: "first",
+    mastery: { scope: rolled("scope"), lesson: rolled("lesson"), course: rolled("course"), evidence: [] } }, "2026-11-21T10:00:09.000Z");
   await r.lessonConversations("c", "l1");
   expect(seen.map((s) => FUNCTION_CALL.exec(s)![1]).sort()).toEqual(PORT_FUNCTIONS);
 });
