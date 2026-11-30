@@ -2,9 +2,9 @@
 title: "RFC 11: Asking the teacher, who can change the lesson"
 author: "Claude (Opus 5.5), agent-written at the maintainer's request. Not yet reviewed by a human."
 created: 2026-11-27
-updated: 2026-11-27
-version: 0.3.0
-status: "Proposed; decisions 1-5 made by the maintainer 2026-11-27, open questions listed. Extends RFC 6 (asking about a passage) and absorbs flyingrobots/school#228. Builds on flyingrobots/school at commit 502304a. v0.2.0 and v0.3.0 apply external reviews of 2026-11-27."
+updated: 2026-11-29
+version: 0.3.1
+status: "Proposed; decisions 1-5 made by the maintainer 2026-11-27, open questions listed. Extends RFC 6 (asking about a passage) and absorbs flyingrobots/school#228. Builds on flyingrobots/school at commit 502304a. v0.2.0 and v0.3.0 apply external reviews of 2026-11-27. v0.3.1 makes Table 5.3 agree with Table 5.9 and §7: the teacher never reads a note the learner set aside (flyingrobots/school#430)."
 ---
 
 # RFC 11: Asking the teacher, who can change the lesson
@@ -262,7 +262,7 @@ The teacher has six tools. Four only read. `write_note` is the one write decisio
 | --- | --- | --- | --- |
 | `read_course` | none, `{ lesson }` or `{ reference, offset? }` | With none: the course outline (each lesson's id and title, its sections, its quiz and explain block ids, the reference documents' titles). With a lesson: that lesson as served to this learner, with answers. With a reference document: up to 32 KiB of its text from `offset` | A disclosure for each quiz and explain block returned with its answer |
 | `read_progress` | none or `{ lesson }` | RFC 5's state in words per quiz, the due-review items with their reasons, the learner's answers (choice, right or not, first try, aid, date), explanations and gradings | A disclosure for each block whose answers it returned |
-| `read_notes` | none | This course's teacher notes, newest first, at most 50, with any the learner set aside marked | R4's disclosures: every quiz and explain block of each returned note's lesson, the first time that note is returned in this conversation |
+| `read_notes` | none | This course's teacher notes, newest first, at most 50, leaving out any the learner set aside | R4's disclosures: every quiz and explain block of each returned note's lesson, the first time that note is returned in this conversation |
 | `write_note` | `{ text, lesson, block?, replaces? }` | `stored`, or the reason it was refused: a word School's voice avoids, or a quiz's answer (§5.8) | One note (§5.8) |
 | `web_search` | `{ query }` | At most five results: title, URL, and a snippet of at most 300 characters | The query and results, as unchecked sources (§5.10) |
 | `propose_lesson_change` | `{ summary, edits }`, each edit replacing, inserting after or removing one block of the current lesson | The proposal's id and what changed, or `checkCourse`'s first problem so the teacher can try again | One proposal (§5.9) |
@@ -329,7 +329,7 @@ The agents in the `teach` list differ in how they take tools. The bridge writes 
 | `codex` | command, `text` | `-c mcp_servers.school.url=<tools_url>` and `-c mcp_servers.school.bearer_token_env_var=SCHOOL_TEACHER_KEY` | In the child's environment only | Its shell, under `--sandbox read-only`, which stops writes and network but still reads every file the user can (§6). It gets School's tools only once Q5 shows the shell can be turned off; until then it is `"tools": "none"` | The configuration keys are listed by codex-cli 0.171.0; a run is Open (Q5) |
 | `agy` | command, `text` | Per-run MCP settings through `--settings <folder>/settings.json`, if agy reads MCP servers there | In that file, mode 0600 | `--mode plan`, whose file and shell access is unknown. It gets School's tools only once Q5 shows its built-in tools are off; until then it is `"tools": "none"` | Open (Q5), with RFC 10 Q5 |
 | `lms-qwen` | `openai` | The bridge's own tool loop: the tools as OpenAI `tools` functions; each `tool_calls` entry is sent by the bridge to `tools_url` with the key, and its result returned as a `tool` message, until the model answers in text | In the bridge's memory only | None; the model has no other way out | Open (Q6), with RFC 10 Q6: whether the model and LM Studio support tool calls |
-| Any agent marked `"tools": "none"` | either | No School tools: the server packs the newest notes and a progress summary into the prompt within the budget, and records a disclosure for every block they name, as `read_notes` and `read_progress` would | None | As configured; its only output is its reply, so it is a plain-text teacher | Not applicable |
+| Any agent marked `"tools": "none"` | either | No School tools: the server packs the newest notes the learner has not set aside and a progress summary into the prompt within the budget, and records a disclosure for every block they name, as `read_notes` and `read_progress` would | None | As configured; its only output is its reply, so it is a plain-text teacher | Not applicable |
 
 _Table 5.6. How each default agent gets the teacher's tools. Every kind reaches the same endpoint with the same key; only the delivery differs, and an agent whose own tools cannot be shown off gets none of School's._
 
@@ -714,6 +714,6 @@ In short: changes need the learner's OK for now, search waits for a provider, an
 
 ## 11. Decision
 
-The maintainer decided the five points of Table 0.1 on 2026-11-27. The rest of this RFC is Proposed, and the questions in §10 are Open. Tasks 1 to 16 of §7 are filed as flyingrobots/school#385 to flyingrobots/school#400, task 1 as #385 through task 16 as #400, in order; task 17 is drafted and not yet filed. flyingrobots/school#228 is absorbed by task 8 (flyingrobots/school#392). v0.3.0 changes R4, adds R5 and tightens check 5, so flyingrobots/school#386, #387, #388, #390, #392, #395 and #397 need updating to match.
+The maintainer decided the five points of Table 0.1 on 2026-11-27. The rest of this RFC is Proposed, and the questions in §10 are Open. Tasks 1 to 16 of §7 are filed as flyingrobots/school#385 to flyingrobots/school#400, task 1 as #385 through task 16 as #400, in order; task 17 is drafted and not yet filed. flyingrobots/school#228 is absorbed by task 8 (flyingrobots/school#392). v0.3.0 changes R4, adds R5 and tightens check 5, so flyingrobots/school#386, #387, #388, #390, #392, #395 and #397 need updating to match. v0.3.1 (2026-11-29, flyingrobots/school#430) settles a contradiction: Table 5.3 said `read_notes` returns set-aside notes marked, while Table 5.9 and §7 task 3 said the teacher no longer reads them. The teacher never reads a set-aside note, through `read_notes` or in a tools-free agent's prompt, so setting a note aside also stops its disclosures; flyingrobots/school#387, #388 and #397 already say so.
 
 In short: the teacher's shape is decided, and its details, the search provider and two agents' tools are still to settle.
