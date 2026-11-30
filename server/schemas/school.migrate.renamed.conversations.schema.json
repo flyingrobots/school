@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "school.migrate.renamed.conversations/1.0.0",
-  "title": "Renamed passage conversations",
-  "description": "On stdout, once, right after `renamed_authoring`, when --rename-course is given: how many passage conversations (RFC 6 §5.2) now name `to`, 0 when there were none. Their questions and replies name the conversation, not the course. Separate from the earlier renamed lines, whose schemas are unchanged.",
+  "title": "Renamed conversations",
+  "description": "On stdout, once, right after `renamed_authoring`, when --rename-course is given: how many conversations, about a passage (RFC 6 §5.2) or an explanation (RFC 8 §4.5), now name `to`, 0 when there were none. Their questions and replies name the conversation, not the course. Separate from the earlier renamed lines, whose schemas are unchanged.",
   "type": "object",
   "properties": {
     "_schema": {

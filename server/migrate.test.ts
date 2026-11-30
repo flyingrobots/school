@@ -107,7 +107,7 @@ describe("the migrate command's schemas (server/schemas/)", () => {
       ["_schema", "at", "course_installs", "course_removals", "event", "kind", "run"]);
   });
 
-  // RFC 6 §5.2 (flyingrobots/school#357): passage conversations name their course, and are counted in
+  // RFC 6 §5.2 (flyingrobots/school#357) and RFC 8 §4.5: conversations name their course, and are counted in
   // a line of their own, so no published line changes.
   test("the passage conversation count is a message of its own, and every earlier renamed line is exactly as published", () => {
     const get = (id: string) => published.find((p) => p.file === `${id}.schema.json`)!.schema;

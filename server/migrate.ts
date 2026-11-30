@@ -86,7 +86,7 @@ function prose(l: Record<string, any>): string {
     case ids.renamed: return `renamed course ${l.from} to ${l.to}: ${l.rows.encounters} encounters, ${l.rows.views} views, ${l.rows.decision_notes} decision notes`;
     case ids.renamedInstalls: return `  and ${l.course_installs} installs, ${l.course_removals} removals`;
     case ids.renamedAuthoring: return `  and ${l.authoring_requests} authoring requests`;
-    case ids.renamedConversations: return `  and ${l.conversations} passage conversations`;
+    case ids.renamedConversations: return `  and ${l.conversations} conversations`;
     case ids.done: return `done: ${l.applied.length === 0 ? "nothing to apply" : `applied ${l.applied.length} migration${l.applied.length === 1 ? "" : "s"}`}; ${l.role} may log in`;
     case ids.captured: return `(${l.stream}) ${l.text}`;
     default: return `error (${l.error}): ${l.message}`;
