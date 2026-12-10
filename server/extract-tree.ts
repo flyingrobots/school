@@ -90,8 +90,8 @@ const refuse = (reason: RefusalReason, path: string | null, message: string): ne
 };
 const quoted = (path: string) => JSON.stringify(path);
 
-/** Why one name in a tree is unsafe to write, or null when it is safe. */
-function unsafeName(name: string): string | null {
+/** Why one name in a tree is unsafe to write, or null when it is safe. Drafts check returned paths by the same rule (server/drafts.ts). */
+export function unsafeName(name: string): string | null {
   if (name === "") return "an empty name";
   if (name === "." || name === "..") return `a name ${quoted(name)}`;
   if (name.toLowerCase().startsWith(".git")) return "a name starting .git";

@@ -53,7 +53,7 @@ function tree(dir: string): string[] {
 
 describe("POST /api/installs/preview", () => {
   test("PREVIEW-ROUTE-1: School sweeps staging/ at start, so a preview left behind is gone", () => {
-    expect(tree(store)).toEqual(["courses", "staging"]); // courses/ as School made it at start, empty (openStore)
+    expect(tree(store)).toEqual(["courses", "drafts", "staging"]); // courses/ and drafts/ as School made them at start, empty (openStore)
   });
 
   test("PREVIEW-ROUTE-2: without a course store, the answer is a 503 that names SCHOOL_COURSE_STORE", async () => {
@@ -72,7 +72,7 @@ describe("POST /api/installs/preview", () => {
     expect(res.status).toBe(422);
     expect(res.headers.get("content-type")).toStartWith("application/json");
     expect(await res.json()).toEqual({ status: "refused", stage: "fetch", reason, path: null, message: expect.any(String) });
-    expect(tree(store)).toEqual(["courses", "staging"]); // courses/ as School made it at start, empty (openStore)
+    expect(tree(store)).toEqual(["courses", "drafts", "staging"]); // courses/ and drafts/ as School made them at start, empty (openStore)
   });
 
   test.each([
@@ -87,7 +87,7 @@ describe("POST /api/installs/preview", () => {
   test("PREVIEW-ROUTE-5: a Host not among School's names is refused before routing, and nothing is staged", async () => {
     const res = await post(withStore, { url: "http://example.com/c.git", commit: "main" }, { host: `evil.example:${withStore.port}` });
     expect(res.status).toBe(403);
-    expect(tree(store)).toEqual(["courses", "staging"]); // courses/ as School made it at start, empty (openStore)
+    expect(tree(store)).toEqual(["courses", "drafts", "staging"]); // courses/ and drafts/ as School made them at start, empty (openStore)
   });
 
   test.each(["cross-site", "same-site", "none"])("PREVIEW-ROUTE-6: Sec-Fetch-Site %s is refused; only School's own pages may ask", async (site) => {
