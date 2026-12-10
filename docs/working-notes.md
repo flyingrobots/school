@@ -108,11 +108,9 @@ Practical notes for anyone — human or agent — changing the framework.
   call `scratchPostgres()` once per file). CI starts the server, writes a JUnit report, and runs
   `server/testing/postgres-gate.ts` on it, which fails the build if any `Bun.SQL` test skipped or
   any `postgres (PGlite): <title>` case has no passing `postgres (Bun.SQL): <title>`: register a
-  new story or contract on both drivers. Locally:
-  `docker run -d --rm --name school-pg -e POSTGRES_PASSWORD=pw -p 127.0.0.1:5432:5432 postgres:18.7`, then
-  `SCHOOL_TEST_POSTGRES_URL=postgres://postgres:pw@127.0.0.1:5432/postgres bun test`. To check
-  the gate as CI does, add `CI=true`, `--reporter=junit --reporter-outfile=junit.xml`, then
-  `bun run server/testing/postgres-gate.ts junit.xml` (its lines: [the programs' output](topics/program-output/README.md#the-postgres-gate)). Every `DROP DATABASE` waits for a checkpoint,
+  new story or contract on both drivers. Locally, run them in the devcontainer (below), which sets
+  `SCHOOL_TEST_POSTGRES_URL` for its own test Postgres; `./test` with no command runs the gate as
+  CI does (its lines: [the programs' output](topics/program-output/README.md#the-postgres-gate)). Every `DROP DATABASE` waits for a checkpoint,
   about three seconds under Docker on macOS on a loaded machine, so each test's database is
   dropped in the background while the next test runs, and the file's teardown waits for them.
   A new race goes through `race()` in the concurrency file: it holds every caller at a table lock
@@ -173,8 +171,30 @@ Practical notes for anyone — human or agent — changing the framework.
   `redirect: "error"`, because fetch keeps the Authorization header across a redirect. A new
   call to the bridge must do the same.
 - Tests are `bun test` from the repository root. No `package.json`, no build step (ADR 2).
-  The web app's browser tests (`web/test/shell.test.ts`) also need `npm ci` in `web/` and Google
-  Chrome, which they drive through playwright-core; without either they fail rather than skip.
+  The web app's browser tests (`web/test/shell.test.ts`) also need `npm ci` in `web/` and a Chrome,
+  which they drive through playwright-core; without either they fail rather than skip. They launch
+  it through `chromeOptions` (`web/test/chrome.ts`): Google Chrome (`channel: "chrome"`, as CI), or
+  the executable `SCHOOL_TEST_CHROME` names.
+- Run tests in the devcontainer, not on the host (flyingrobots/school#494). `./test` runs what CI
+  runs (`.devcontainer/ci.sh`: every typecheck, web's lint and format check, `bun test` with
+  Bun.SQL, and the Postgres gate); `./test <command>` runs that command instead, for example
+  `./test bun test server/ask.test.ts`. The host needs only Docker with compose. VS Code opens the
+  same containers from `.devcontainer/devcontainer.json`. What they are (`.devcontainer/compose.yaml`):
+  - `dev`: Bun at CI's version, Node, Chromium, git and the Docker CLI. The checkout is mounted at
+    the host's own path, and its git directory too, since a worktree's `.git` file names it and Bun
+    finds no tests without it. `server/`, `host/` and `web/` `node_modules` are named volumes, so a
+    container run never touches the host's installs; the entrypoint installs each from its
+    lockfile when it changed. `TZ` is UTC, as on CI.
+  - `postgres`: CI's `postgres:18.7` by digest, data on tmpfs, `fsync` off; disposable, and not the
+    app's record (`server/compose.yaml`). It keeps running between runs;
+    `docker compose -f .devcontainer/compose.yaml down` stops it.
+  - `.devcontainer/init.sh` (run by both) writes `.devcontainer/.env`: the checkout's path and a
+    compose project name of its own, so worktrees never share containers, networks or volumes.
+  - The backup tests' sibling `docker run` uses the host's Docker daemon through its socket, which
+    `dev` mounts; that gives `dev` control of the daemon. It joins the compose network
+    `SCHOOL_TEST_DOCKER_NETWORK` (`server/testing/docker-connection.ts`), and its temporary
+    directories live under `.tmp/` in the checkout (`TMPDIR`), a path the daemon sees.
+  - `server/devcontainer.test.ts` holds the Postgres digest, Bun's version and this wiring to CI's.
 - A test that starts School or the bridge goes through `server/testing/processes.ts` and never picks a
   port: it reads `url` and `port` from what the helper returns. The bridge is started on port 0 and
   announces its port in `bridge.listening`; School refuses `PORT=0`, so the helper probes a free port

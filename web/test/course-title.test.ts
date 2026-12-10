@@ -20,6 +20,7 @@ import {
   type BrowserContext,
   type Page,
 } from "playwright-core"
+import { chromeOptions } from "./chrome.ts"
 import { createServer, type ViteDevServer } from "vite"
 
 import {
@@ -98,7 +99,7 @@ beforeAll(
     })
     await vite.listen()
     base = vite.resolvedUrls!.local[0]!.replace(/\/$/, "")
-    browser = await chromium.launch({ channel: "chrome" })
+    browser = await chromium.launch(chromeOptions(process.env))
   },
   timeout(1) + 20_000
 )

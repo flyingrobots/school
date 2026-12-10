@@ -63,10 +63,14 @@ test("dev keeps each package folder in a named volume, so the host's installs ar
 });
 
 test("dev names the seams the tests read: Chromium, the compose network, a daemon-visible TMPDIR and UTC", () => {
-  const env = dev().dev!.environment!;
+  const d = dev().dev!;
+  const env = d.environment!;
   expect(env.SCHOOL_TEST_CHROME).toBe("/usr/bin/chromium");
   expect(env.SCHOOL_TEST_DOCKER_NETWORK).toBe("${COMPOSE_PROJECT_NAME}_default");
-  expect(env.TMPDIR).toBe(`${WS}/.tmp`);
+  // Outside the checkout (School refuses a course store inside the framework), short (Chromium's
+  // socket path has a limit), and at the host's own path (a sibling docker run mounts it).
+  expect(env.TMPDIR).toBe("${SCHOOL_TMP}");
+  expect(d.volumes).toContainEqual({ type: "bind", source: "${SCHOOL_TMP}", target: "${SCHOOL_TMP}" });
   expect(env.TZ).toBe("UTC");
 });
 
@@ -78,8 +82,7 @@ test("devcontainer.json opens dev from that compose file, at the host's own path
   });
 });
 
-test("init.sh's output and the daemon-visible scratch are never committed", () => {
+test("init.sh's output is never committed", () => {
   const ignored = read(".gitignore").split("\n").map((l) => l.trim());
   expect(ignored).toContain(".devcontainer/.env");
-  expect(ignored).toContain(".tmp/");
 });

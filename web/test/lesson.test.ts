@@ -43,6 +43,7 @@ import {
   type BrowserContext,
   type Page,
 } from "playwright-core"
+import { chromeOptions } from "./chrome.ts"
 import { createServer, type ViteDevServer } from "vite"
 
 import { loadLibrary } from "../../server/blocks.ts"
@@ -191,7 +192,7 @@ beforeAll(
     await vite.listen()
     base = vite.resolvedUrls!.local[0]!.replace(/\/$/, "")
     // A missing Chrome fails here, loudly; it is never a skip.
-    browser = await chromium.launch({ channel: "chrome" })
+    browser = await chromium.launch(chromeOptions(process.env))
     await warm(browser, base)
   },
   timeout(1) + 40_000

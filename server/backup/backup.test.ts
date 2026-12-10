@@ -17,6 +17,7 @@ import { replayLearnerHistory } from "../contract/learner-history.ts";
 import type { LearningRecord } from "../core/ports.ts";
 import { appUrl, scratchPostgres, TEST_APP_PASSWORD, TEST_POSTGRES_URL } from "../testing/postgres.ts";
 import { publishedIn, wellFormed, type Line } from "../testing/schemas.ts";
+import { dockerConnection } from "../testing/docker-connection.ts";
 
 setDefaultTimeout(120_000); // each case starts containers and copies databases
 
@@ -68,22 +69,8 @@ describe("the backup service in compose.yaml", () => {
 // --- Running the script and the restore in the database's image ---------------------------------
 
 /** Where a container reaches the scratch server, and its connection settings, from SCHOOL_TEST_POSTGRES_URL. */
-function connection(database: string): { network: string[]; env: Record<string, string> } {
-  const u = new URL(TEST_POSTGRES_URL!);
-  const local = ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname);
-  // On Linux (CI) a container shares the host's network; Docker Desktop reaches the host by name.
-  const linux = process.platform === "linux";
-  return {
-    network: linux ? ["--network=host"] : ["--add-host=host.docker.internal:host-gateway"],
-    env: {
-      PGHOST: local && !linux ? "host.docker.internal" : u.hostname,
-      PGPORT: u.port || "5432",
-      PGUSER: decodeURIComponent(u.username),
-      PGPASSWORD: decodeURIComponent(u.password),
-      PGDATABASE: database,
-    },
-  };
-}
+const connection = (database: string) =>
+  dockerConnection(TEST_POSTGRES_URL!, database, process.platform, process.env.SCHOOL_TEST_DOCKER_NETWORK);
 
 type Ran = { code: number; stdout: string; stderr: string };
 

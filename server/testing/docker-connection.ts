@@ -9,6 +9,21 @@ export type DockerConnection = { network: string[]; env: Record<string, string> 
  * the devcontainer, `network` is the compose network the scratch server is on, reached by its name.
  */
 export function dockerConnection(url: string, database: string, platform: string, network?: string): DockerConnection {
-  void url; void database; void platform; void network;
-  throw new Error("not implemented: dockerConnection (flyingrobots/school#494)");
+  if (network === "") throw new Error("SCHOOL_TEST_DOCKER_NETWORK is empty: name a Docker network, or unset it");
+  const u = new URL(url);
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname);
+  const linux = platform === "linux";
+  const args = network !== undefined ? [`--network=${network}`]
+    : linux ? ["--network=host"] : ["--add-host=host.docker.internal:host-gateway"];
+  return {
+    network: args,
+    env: {
+      PGHOST: network === undefined && loopback && !linux ? "host.docker.internal" : u.hostname,
+      PGPORT: u.port || "5432",
+      PGUSER: decodeURIComponent(u.username),
+      PGPASSWORD: decodeURIComponent(u.password),
+      PGDATABASE: database,
+    },
+  };
 }
+

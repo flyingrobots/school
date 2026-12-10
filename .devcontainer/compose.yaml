@@ -1,0 +1,88 @@
+# The devcontainer and its test Postgres (flyingrobots/school#494): CI's environment on this
+# machine, so a local run is CI's run, Bun.SQL included. Not the app's record, which is
+# server/compose.yaml's. `./test` and devcontainer.json both run .devcontainer/init.sh first, which
+# writes .devcontainer/.env: this checkout's path (SCHOOL_WORKSPACE), its git directory
+# (SCHOOL_GIT_COMMON), its scratch directory (SCHOOL_TMP) and a project name of its own
+# (COMPOSE_PROJECT_NAME), so two checkouts never share containers, networks, scratch or package
+# volumes. The tests run as the image's `node` user (uid 1000), not root (.devcontainer/entrypoint.sh).
+# server/devcontainer.test.ts holds this file to CI.
+name: ${COMPOSE_PROJECT_NAME:?run .devcontainer/init.sh first}
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    init: true
+    working_dir: ${SCHOOL_WORKSPACE}
+    environment:
+      # The test Postgres below, as its superuser: server/testing/postgres.ts makes a database per
+      # test from it. The password is for this throwaway server only, as CI's is.
+      SCHOOL_TEST_POSTGRES_URL: postgres://postgres:devcontainer-only@postgres:5432/postgres
+      # The browser tests' Chrome (web/test/chrome.ts): Google Chrome has no arm64 Linux build.
+      SCHOOL_TEST_CHROME: /usr/bin/chromium
+      # The backup tests' sibling `docker run` joins this network to reach `postgres` by name
+      # (server/testing/docker-connection.ts).
+      SCHOOL_TEST_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME}_default
+      # Scratch outside the checkout (School refuses a course store inside the framework), with a
+      # short path (Chromium's socket path has a limit), at the host's own path (a sibling
+      # `docker run` mounts a test's temporary directory).
+      TMPDIR: ${SCHOOL_TMP}
+      TZ: UTC
+      SCHOOL_WORKSPACE: ${SCHOOL_WORKSPACE}
+    volumes:
+      # The checkout at the host's own path: a sibling `docker run -v <path>` names host paths.
+      - type: bind
+        source: ${SCHOOL_WORKSPACE}
+        target: ${SCHOOL_WORKSPACE}
+      # A worktree's .git file names the shared git directory; Bun finds no tests without it.
+      - type: bind
+        source: ${SCHOOL_GIT_COMMON}
+        target: ${SCHOOL_GIT_COMMON}
+      # TMPDIR, at the host's own path.
+      - type: bind
+        source: ${SCHOOL_TMP}
+        target: ${SCHOOL_TMP}
+      # The host's Docker daemon, for the backup tests' `docker run`. This gives dev control of the
+      # daemon: it is a development container on the maintainer's own machine.
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+      # Linux installs of each package folder, never the host's macOS ones.
+      - type: volume
+        source: server-modules
+        target: ${SCHOOL_WORKSPACE}/server/node_modules
+      - type: volume
+        source: host-modules
+        target: ${SCHOOL_WORKSPACE}/host/node_modules
+      - type: volume
+        source: web-modules
+        target: ${SCHOOL_WORKSPACE}/web/node_modules
+    # Chromium needs more shared memory than Docker's default 64 MB.
+    shm_size: 1gb
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["sleep", "infinity"]
+  postgres:
+    # The image CI's service and server/compose.yaml run, by the same digest.
+    image: postgres:18.7@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
+    environment:
+      POSTGRES_PASSWORD: devcontainer-only
+    # Data in memory: disposable, and fast. Each test's database is dropped anyway.
+    tmpfs:
+      - /var/lib/postgresql
+    # No crash durability is wanted from a server whose data lives in memory.
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username=postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+networks:
+  default:
+    # Named outright, so SCHOOL_TEST_DOCKER_NETWORK holds whatever project name a tool passes.
+    name: ${COMPOSE_PROJECT_NAME}_default
+volumes:
+  server-modules: {}
+  host-modules: {}
+  web-modules: {}

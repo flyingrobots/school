@@ -1,0 +1,8 @@
+{
+  "name": "School",
+  "dockerComposeFile": "compose.yaml",
+  "service": "dev",
+  "workspaceFolder": "${localWorkspaceFolder}",
+  "initializeCommand": ".devcontainer/init.sh ${localWorkspaceFolder}",
+  "shutdownAction": "stopCompose"
+}

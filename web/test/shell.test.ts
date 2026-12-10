@@ -13,6 +13,7 @@ import {
 } from "bun:test"
 import { join } from "node:path"
 import { chromium, type Browser, type Page } from "playwright-core"
+import { chromeOptions } from "./chrome.ts"
 import { createServer, type ViteDevServer } from "vite"
 
 import { warm } from "./vite.ts"
@@ -37,7 +38,7 @@ beforeAll(async () => {
   await server.listen()
   base = server.resolvedUrls!.local[0]!.replace(/\/$/, "")
   // A missing Chrome fails here, loudly; it is never a skip.
-  browser = await chromium.launch({ channel: "chrome" })
+  browser = await chromium.launch(chromeOptions(process.env))
   await warm(browser, base)
 }, 60_000)
 

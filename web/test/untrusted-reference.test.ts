@@ -18,6 +18,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { chromium, type Browser, type Page } from "playwright-core"
+import { chromeOptions } from "./chrome.ts"
 
 import {
   startSchool,
@@ -113,10 +114,11 @@ beforeAll(
       SCHOOL_WEB: join(root, "no-web"),
       HOST: "127.0.0.1",
     })
-    browser = await chromium.launch({
-      channel: "chrome",
-      args: [`--host-resolver-rules=MAP ${TRACKER} 127.0.0.1`],
-    })
+    browser = await chromium.launch(
+      chromeOptions(process.env, {
+        args: [`--host-resolver-rules=MAP ${TRACKER} 127.0.0.1`],
+      })
+    )
   },
   timeout(1) + 20_000
 )

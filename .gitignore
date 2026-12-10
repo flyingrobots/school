@@ -65,3 +65,7 @@ coverage/
 
 # Obsidian vault settings and themes (the checkout opened as a vault)
 .obsidian/
+
+# The devcontainer (flyingrobots/school#494): init.sh's output
+.devcontainer/.env
+.devcontainer/.env.*

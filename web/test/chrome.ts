@@ -8,7 +8,11 @@ export function chromeOptions(
   env: Record<string, string | undefined>,
   extra: LaunchOptions = {}
 ): LaunchOptions {
-  void env
-  void extra
-  throw new Error("not implemented: chromeOptions (flyingrobots/school#494)")
+  const path = env.SCHOOL_TEST_CHROME
+  if (path === undefined) return { channel: "chrome", ...extra }
+  if (path === "")
+    throw new Error(
+      "SCHOOL_TEST_CHROME is empty: name a Chrome or Chromium executable, or unset it for Google Chrome"
+    )
+  return { executablePath: path, ...extra }
 }
