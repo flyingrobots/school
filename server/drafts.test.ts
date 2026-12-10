@@ -243,6 +243,15 @@ describe("draftDiff: the change by file", () => {
   });
 });
 
+describe("buildDraft: the store", () => {
+  test("DRAFT-14: a store with no drafts/ builds nothing and makes nothing: drafts/ is openStore's to make", async () => {
+    const store = newStore();
+    rmSync(join(store, "drafts"), { recursive: true, force: true });
+    await expect(buildDraft(request(store))).rejects.toThrow("drafts/");
+    expect(readdirSync(store).sort()).toEqual(["courses", "staging"]);
+  });
+});
+
 describe("sweepDrafts", () => {
   test("DRAFT-13: the sweep keeps the drafts it is given and deletes every other entry of drafts/, removing a symlink without following it", () => {
     const store = newStore();
