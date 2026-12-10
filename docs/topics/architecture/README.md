@@ -4,7 +4,7 @@ author: "Claude (Opus 5.5), agent-written at the maintainer's request. Not yet r
 created: 2026-11-22
 updated: 2026-11-27
 version: 1.6.0
-status: "Living reference. Describes flyingrobots/school as read at commit a959505, plus the bridge's `POST /ask` (flyingrobots/school#226) and `POST /author` (flyingrobots/school#259), with the record on Postgres since flyingrobots/school#47 and SQLite deleted by flyingrobots/school#49; proposals are in RFCs 2 and 3."
+status: "Living reference. Describes flyingrobots/school as read at commit a959505, plus the bridge's `POST /ask` (flyingrobots/school#226), `POST /author` (flyingrobots/school#259) and `POST /teach` (flyingrobots/school#389), with the record on Postgres since flyingrobots/school#47 and SQLite deleted by flyingrobots/school#49; proposals are in RFCs 2 and 3."
 ---
 
 # School's architecture
@@ -12,7 +12,7 @@ status: "Living reference. Describes flyingrobots/school as read at commit a9595
 This page is a reference for how School is built **today**. It describes nothing that is only
 proposed; for that, read [RFC 2](../../rfc/0002-lessons-written-for-each-learner.md) and
 [RFC 3](../../rfc/0003-postgres-functions-and-generated-types.md). Terms are defined in the
-[glossary](../../glossary.md). Every claim was read from the code at commit `a959505`, except the bridge's `POST /ask` paragraph, which was read from `bridge/ask.ts` on the branch of flyingrobots/school#226, and its `POST /author` paragraphs, read from `bridge/author.ts` on the branch of flyingrobots/school#259.
+[glossary](../../glossary.md). Every claim was read from the code at commit `a959505`, except the bridge's `POST /ask` paragraph, which was read from `bridge/ask.ts` on the branch of flyingrobots/school#226, its `POST /author` paragraphs, read from `bridge/author.ts` on the branch of flyingrobots/school#259, and its `POST /teach` paragraphs, read from `bridge/teach.ts` on the branch of flyingrobots/school#389.
 
 ## Contents
 
@@ -851,6 +851,56 @@ delta is ignored. A caller that hangs up stops the agent, and `agent` in the end
 unless the caller received some of that agent's words. The cases are in the
 [test plan](test-plan.md#asking-the-bridge-a-question).
 
+The bridge also runs a teacher turn (RFC 11 §5.2 and §5.5, flyingrobots/school#389). No part of
+School calls it yet: the server's side is RFC 11 task 6. `POST /teach` takes
+`{ turn, key, tools_url, deadline_ms }`. `turn` is `{ conversation, instructions, lesson, passage,
+message, history }`, each earlier turn of `history` being `{ message, tools, reply }` and each of its
+tool calls `{ name, arguments, result }`; every part is held to RFC 11 Table 5.2's limits
+(instructions 8,000 characters, lesson 60,000, passage 2,000, message 4,000, a call's arguments and
+result 2,000 each, at most 12 calls a turn, a reply 64,000, at most 1,000 earlier turns), and
+`conversation` is a UUID. `key` is the conversation key, 32 to 256 characters of `A-Z`, `a-z`,
+`0-9`, `-` and `_`; `tools_url` is an `http` or `https` address on `127.0.0.1`, `localhost` or
+`[::1]` with no user or password. A body that breaks a rule, or a turn whose prompt would hold the
+key, is answered 400 `{ "status": "invalid", "error" }` and nothing runs.
+
+Its agents are a fourth list in the bridge's file, `teach`, `{ "timeout_seconds": 180, "agents":
+[...] }`, in the ask queue, so a turn never waits behind a grading and a question waits for a turn.
+Each agent may set `max_prompt_chars` (1,000 to 1,000,000, default 200,000) and `tools`, `mcp` or
+`none` (the default). The bridge renders the turn for each agent it tries: the instructions as
+given, then the conversation's id, the lesson, the earlier turns with their tool calls, the passage
+and the message, all but the instructions with `&`, `<` and `>` escaped so they cannot open or close a
+tag. When that is over the agent's budget, the oldest whole earlier turns are left out and the
+prompt says how many; an agent whose budget cannot hold the rest is skipped, its attempt saying why.
+The list is not shown by `GET /health` or reordered by `PUT /config`, which keep it as written.
+
+`tools: "mcp"` is accepted only on a command whose program is named `claude` or `codex`, and the
+bridge adds what each needs to the end of its command (RFC 11 Table 5.6). For `claude`, an `mcp.json`
+of mode 0600 in the run's fresh folder naming one streamable HTTP server, `school`, at `tools_url`,
+with `Authorization: Bearer <key>` in its headers, and `--mcp-config <folder>/mcp.json
+--strict-mcp-config --tools "" --allowedTools mcp__school__*`. For `codex`, `-c
+mcp_servers.school.url="<tools_url>"` and `-c
+mcp_servers.school.bearer_token_env_var="SCHOOL_TEACHER_KEY"`, with the key in the agent's
+environment as `SCHOOL_TEACHER_KEY`. The key is never in argv, the prompt or a log line, and the
+folder is deleted after the attempt. Whether `--tools ""` leaves Claude Code's MCP tools callable,
+and whether codex's shell can be turned off, are RFC 11 Q5, for task 7 and task 15: until then the
+example file gives codex `"tools": "none"`.
+
+It answers `application/x-ndjson`: a `{"type":"delta","text"}` line for each piece of the reply, a
+`{"type":"tool","name","status","call"}` line when an agent with output `claude-stream-json` starts a
+tool (`started`) and when its result comes back (`ok`, or `failed` when the agent marks it an
+error), naming the tool without `mcp__school__` and numbering the calls of the whole turn from 1,
+never its arguments or result; then one `{"type":"end"}` line with `status`, `agent`, `usage`,
+`omitted` (how many earlier turns that agent's prompt left out), `error` and every attempt, each with
+its `deltas`, `tools`, `writes` and `omitted`. The next agent is tried only before the first delta
+and the first tool call that writes: any tool but `read_course`, `read_progress` and `read_notes`,
+an unknown one included. An agent given tools whose output does not report its calls may have
+written unseen, so once it has started its failure also ends the turn. Reads may be repeated by the
+next agent. A new `message_start` after a tool is the agent's next request, not a retry; one after a
+delta with no tool between still fails the turn, as on `POST /ask`. `agent` in the end line names
+the agent whose words were received or whose writes may have happened, and is null otherwise. A
+missing `teach` list is one failed `end` line naming the file. The cases are in the
+[test plan](test-plan.md#teaching-in-the-bridge-flyingrobotsschool389).
+
 Every kill, of a grading agent, a question's or a draft's, sends SIGKILL to the agent's process group and
 sends it again every 50 ms until the pipes close, for at most 500 ms. A child the agent forks just
 as the first signal lands can miss it and hold the pipes; a later one ends it, so it cannot hold
@@ -937,6 +987,7 @@ The bridge writes JSON Lines on stdout: one JSON object per line, each with a `k
 | `bridge.listening` | Once it listens: `host` and the `port` it got (the OS's choice for port `0`) |
 | `bridge.run.start`, `bridge.attempt`, `bridge.run.end` | Each `POST /run`, its attempts, and its outcome |
 | `bridge.ask.start`, `bridge.ask.attempt`, `bridge.ask.end` | Each `POST /ask`, its attempts with how many deltas each passed on, and its outcome with the token counts; never the question or the answer |
+| `bridge.teach.start`, `bridge.teach.attempt`, `bridge.teach.end` | Each `POST /teach`, its attempts with how many deltas, tool calls and writes each passed on and how many earlier turns its prompt left out, and its outcome with the token counts; never the turn, the key, a tool's arguments or result, or the reply |
 | `bridge.author.start`, `bridge.author.attempt`, `bridge.author.end` | Each `POST /author` with its file counts, its attempts with how many steps each passed on (a refused attempt's `error` is the refusal's reason alone), and its outcome with the files and bytes returned, the refusal's reason, the guide's digest and the token counts; never the prompt, a path the agent chose or a file (a configured program's path can appear in `error`) |
 | `bridge.test` | Each `POST /test` |
 | `bridge.config.saved` | Each accepted `PUT /config` |

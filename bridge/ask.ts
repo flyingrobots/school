@@ -37,7 +37,7 @@ export async function runAsk(cfg: AskConfig, job: AskJob, onDelta: (text: string
       attempts.push({ agent: agent.name, status: "skipped", error: "the overall deadline had passed", exitCode: null, ms: 0, deltas: 0 });
       break;
     }
-    const { attempt, usage } = await askAgent(agent, job, Math.min(agent.timeoutMs, left), onDelta);
+    const { attempt, usage } = await streamAgent(agent, job, Math.min(agent.timeoutMs, left), onDelta);
     attempts.push(attempt);
     if (attempt.status === "succeeded") return { status: "succeeded", agent: agent.name, usage, attempts };
     // After the first delta, or once the caller has gone, no other agent is tried. The reply names
@@ -80,7 +80,25 @@ export async function readLines(stream: ReadableStream<Uint8Array>, onLine: (lin
   return all;
 }
 
-async function askAgent(agent: Agent, job: AskJob, timeoutMs: number, onDelta: (text: string) => void): Promise<{ attempt: AskAttempt; usage: Usage | null }> {
+/** One tool use or tool result an agent with output `claude-stream-json` reported. */
+export type ToolSeen = { kind: "use"; id: string; name: string } | { kind: "result"; id: string; isError: boolean };
+/**
+ * What a caller adds to one agent run. `prepare` is called with the run's fresh folder before the
+ * agent starts, and returns what to add to the end of its argv and to its environment; `spawned` is
+ * called once the agent has been started; `tool` with each tool use and result it reports.
+ */
+export type RunHooks = {
+  prepare?: (work: string) => { argv: string[]; env: Record<string, string> };
+  spawned?: () => void;
+  tool?: (t: ToolSeen) => void;
+};
+
+/**
+ * Run one agent, passing its answer on through `onDelta` as it is written (an agent with output
+ * `claude-stream-json`) or whole when it exits (any other). POST /ask and POST /teach both run
+ * their agents this way.
+ */
+export async function streamAgent(agent: Agent, job: AskJob, timeoutMs: number, onDelta: (text: string) => void, hooks: RunHooks = {}): Promise<{ attempt: AskAttempt; usage: Usage | null }> {
   const started = Date.now();
   const program = agent.argv[0]!;
   const resolved = program.includes("/") ? program : Bun.which(program);
@@ -101,17 +119,21 @@ async function askAgent(agent: Agent, job: AskJob, timeoutMs: number, onDelta: (
   argv[0] = resolved;
   let pid: number | null = null;
   try {
+    const added = hooks.prepare?.(work) ?? { argv: [], env: {} };
+    argv.push(...added.argv);
     // detached: the agent leads its own process group, so a kill ends everything it started.
     let proc: Bun.Subprocess<"ignore" | Uint8Array, "pipe", "pipe">;
     try {
       proc = Bun.spawn(argv, {
         cwd: work, detached: true, stdout: "pipe", stderr: "pipe",
         stdin: usesPlaceholder(agent.argv, "{prompt}") ? "ignore" : new TextEncoder().encode(job.prompt),
+        ...(Object.keys(added.env).length === 0 ? {} : { env: { ...process.env, ...added.env } }),
       });
     } catch (e) {
       return { attempt: { agent: agent.name, status: "failed", error: spawnFailure(program, e), exitCode: null, ms: Date.now() - started, deltas: 0 }, usage: null };
     }
     agentStarted(pid = proc.pid);
+    hooks.spawned?.();
     let why: string | null = null;
     const sweep: { stop?: () => void } = {};
     let done = false; // set once the pipes have closed: the group may be empty, so no sweep starts
@@ -129,13 +151,25 @@ async function askAgent(agent: Agent, job: AskJob, timeoutMs: number, onDelta: (
     const gone = () => kill(GONE);
     job.signal?.addEventListener("abort", gone);
     let result: Extract<StreamLine, { kind: "result" }> | null = null;
+    // Each model request streams one message. `current` counts the deltas of the message being
+    // streamed, and `afterTool` says a tool was used since it began, so the next `message_start` is
+    // a new request with the tool's result rather than the same one begun again.
+    let current = 0;
+    let afterTool = false;
+    const AGAIN = "the agent started the answer again after its first delta";
     const onLine = (line: string) => {
       if (!streaming || why !== null) return;
       const l = claudeStreamLine(line);
-      if (l.kind === "delta") pass(l.text);
-      // Claude Code retrying its request streams the answer again from its start. Before any delta
-      // that is harmless; after one, the learner would see the answer twice, so the reply fails.
-      else if (l.kind === "restart") { if (deltas > 0) kill("the agent started the answer again after its first delta"); }
+      if (l.kind === "delta") { pass(l.text); if (l.text !== "") current++; }
+      // Claude Code retrying its request streams that message again from its start. Before any of
+      // its deltas that is harmless; after one, the learner would see it twice, so the reply fails.
+      else if (l.kind === "restart") { if (current > 0) kill(AGAIN); }
+      else if (l.kind === "message") {
+        if (current > 0 && !afterTool) kill(AGAIN);
+        else { current = 0; afterTool = false; }
+      }
+      else if (l.kind === "tools") { afterTool = true; for (const u of l.uses) hooks.tool?.({ kind: "use", id: u.id, name: u.name }); }
+      else if (l.kind === "results") { afterTool = true; for (const r of l.results) hooks.tool?.({ kind: "result", id: r.id, isError: r.isError }); }
       else if (l.kind === "result") result = l;
     };
     const [stdout] = await Promise.all([

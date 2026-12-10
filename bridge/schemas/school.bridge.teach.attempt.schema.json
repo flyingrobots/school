@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "school.bridge.teach.attempt/1.0.0",
+  "title": "Teacher turn attempt",
+  "description": "On stdout, after a teacher turn: one teach agent's attempt, how it ended, how long it took, how many text deltas and tool calls it passed on, and how many earlier turns its prompt left out. Never the turn, the key, a tool's arguments or result, or the reply.",
+  "type": "object",
+  "properties": {
+    "_schema": {
+      "type": "object",
+      "description": "The schema this line follows.",
+      "properties": {
+        "id": {
+          "const": "school.bridge.teach.attempt"
+        },
+        "version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "kind": {
+      "const": "bridge.teach.attempt",
+      "description": "The program (or, for the bridge, the message type) that printed the line."
+    },
+    "run": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "One id per invocation (for the bridge, per process), on every line it prints: a random (version 4) UUID."
+    },
+    "at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+      "description": "When the line was printed, UTC."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "agent": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "succeeded",
+        "failed",
+        "skipped"
+      ]
+    },
+    "ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "exit_code": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "error": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "deltas": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many text deltas this agent passed on to the caller. Once it is above 0, no other agent is tried."
+    },
+    "tools": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many tool calls this agent reported (output claude-stream-json only; 0 for an agent whose output does not report them)."
+    },
+    "writes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many of those calls were to a tool other than read_course, read_progress and read_notes. Once it is above 0, no other agent is tried."
+    },
+    "omitted": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "How many of the oldest earlier turns its prompt left out to fit its max_prompt_chars; null for an agent that was skipped."
+    }
+  },
+  "required": [
+    "_schema",
+    "kind",
+    "run",
+    "at",
+    "id",
+    "agent",
+    "status",
+    "ms",
+    "exit_code",
+    "error",
+    "deltas",
+    "tools",
+    "writes",
+    "omitted"
+  ],
+  "additionalProperties": false
+}

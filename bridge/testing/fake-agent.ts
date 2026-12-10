@@ -8,9 +8,15 @@
 // that name exists in the gate folder, so a test decides when the agent may go on, and a `mark`
 // step creates one, so a test can see how far the agent got. A `tool` step prints the `assistant`
 // line Claude Code prints when the model uses a tool; a `sh` step runs a command in the agent's
-// working folder, which is how a fake authoring agent edits its draft.
+// working folder, which is how a fake authoring agent edits its draft. An `mcp` step is one call
+// of a teacher's tool, through the MCP server the bridge configured for the run
+// (bridge/testing/mcp-call.ts): the `assistant` line with the tool_use, the call itself, then the
+// `user` line Claude Code prints with its tool_result.
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
+/** The helper that makes one MCP call from an agent's configuration, for a hand-written fake agent's script. */
+export const MCP_CALL = join(import.meta.dir, "mcp-call.ts");
 
 export type Step =
   | { delta: string } // one text delta, as a stream_event line
@@ -26,6 +32,7 @@ export type Step =
   | { hang: true } // sleep until killed
   | { tool: string; input: Record<string, unknown>; id?: string } // an assistant line holding one tool_use block, its id toolu_<step index> unless given
   | { sh: string } // a shell command, run in the agent's working folder
+  | { mcp: string; args?: Record<string, unknown>; id?: string; isError?: boolean } // a call of School's tool mcp__school__<mcp>, its id toolu_<step index> unless given
   | { exit: number };
 
 export const USAGE = { input_tokens: 12, output_tokens: 3, cache_creation_input_tokens: 0, cache_read_input_tokens: 100 };
@@ -62,6 +69,16 @@ function shell(step: Step, at: number): string {
     return out({ type: "assistant", message: { role: "assistant", content: [block] }, session_id: "fake", parent_tool_use_id: null });
   }
   if ("sh" in step) return step.sh;
+  if ("mcp" in step) {
+    const id = step.id ?? `toolu_${at}`;
+    const use = { type: "tool_use", id, name: `mcp__school__${step.mcp}`, input: step.args ?? {} };
+    return [
+      out({ type: "assistant", message: { role: "assistant", content: [use] }, session_id: "fake", parent_tool_use_id: null }),
+      // The call fails the agent (exit 9) when the server cannot be reached or refuses it.
+      `${quote(process.execPath)} ${quote(MCP_CALL)} ${quote(step.mcp)} ${quote(JSON.stringify(step.args ?? {}))} "$@" || exit 9`,
+      out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: [{ type: "text", text: "a result" }], is_error: step.isError === true }] }, session_id: "fake", parent_tool_use_id: null }),
+    ].join("\n");
+  }
   return `exit ${step.exit}`;
 }
 

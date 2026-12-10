@@ -4,7 +4,7 @@
 // Every attempt is reported, so the server can keep the whole record.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { validate, type Schema } from "./schema.ts";
 import { TemplateError, expand, splitCommand, usesPlaceholder } from "./template.ts";
 
@@ -16,7 +16,19 @@ export type Agent = { name: string; argv: string[]; output: OutputKind; timeoutM
 export type AskConfig = { timeoutMs: number; agents: Agent[] };
 /** The agents that draft a course (RFC 9 §5.1): a list of their own, with their own timeout. */
 export type AuthorConfig = { timeoutMs: number; agents: Agent[] };
-export type BridgeConfig = { timeoutMs: number; agents: Agent[]; ask: AskConfig | null; author: AuthorConfig | null };
+/**
+ * How a teach agent gets School's tools (RFC 11 Table 5.6): `none`, or MCP the way its CLI takes it,
+ * `claude` (a per-run mcp.json) or `codex` (`-c mcp_servers.school.*` and the key in its environment).
+ */
+export type TeachTools = "none" | "claude" | "codex";
+/** A teach agent: an agent with a prompt budget of its own and a way to get School's tools. */
+export type TeachAgent = Agent & { maxPromptChars: number; tools: TeachTools };
+/** The agents that run a teacher turn (RFC 11 §5.5): a list of their own, with their own timeout. */
+export type TeachConfig = { timeoutMs: number; agents: TeachAgent[] };
+export type BridgeConfig = { timeoutMs: number; agents: Agent[]; ask: AskConfig | null; author: AuthorConfig | null; teach: TeachConfig | null };
+
+/** A teach agent's prompt budget when it sets none: the bridge's MAX_PROMPT (RFC 11 §5.2). */
+export const TEACH_MAX_PROMPT = 200_000;
 
 const MAX_OUTPUT = 1024 * 1024;
 const TAIL = 4000;
@@ -29,19 +41,42 @@ export function loadConfig(raw: unknown): BridgeConfig {
   const o = raw as Record<string, unknown>;
   const timeoutMs = seconds(o.timeout_seconds, 180, "");
   const agents = agentList(o.agents, timeoutMs, "agents", "agent");
-  return { timeoutMs, agents, ask: list(o, "ask", 90), author: list(o, "author", 900) };
+  return { timeoutMs, agents, ask: list(o, "ask", 90), author: list(o, "author", 900), teach: teachList(o) };
 }
 
 const fail = (m: string): never => { throw new BridgeConfigError(m); };
 
-/** The `ask` or `author` list, if the file has one: its own timeout (default `fallback` seconds) and agents. */
-function list(o: Record<string, unknown>, key: "ask" | "author", fallback: number): AskConfig | null {
+/** The `ask`, `author` or `teach` list, if the file has one: its own timeout (default `fallback` seconds) and agents. */
+function list(o: Record<string, unknown>, key: "ask" | "author" | "teach", fallback: number): AskConfig | null {
   const v = o[key];
   if (v === undefined) return null;
   if (typeof v !== "object" || v === null || Array.isArray(v)) fail(`"${key}" must be an object, like { "timeout_seconds": ${fallback}, "agents": [...] }`);
   const l = v as Record<string, unknown>;
   const timeoutMs = seconds(l.timeout_seconds, fallback, `${key}: `);
   return { timeoutMs, agents: agentList(l.agents, timeoutMs, key, `${key} agent`) };
+}
+
+/**
+ * The `teach` list, if the file has one (RFC 11 §5.2 and Table 5.6): its own timeout (default 180
+ * seconds), and for each agent a prompt budget, `max_prompt_chars` (default TEACH_MAX_PROMPT), and
+ * `tools`, `mcp` or `none` (default `none`: an agent gets School's tools only when declared). The
+ * bridge gives MCP to a claude or a codex command, each the way its CLI takes it, and to no other.
+ */
+function teachList(o: Record<string, unknown>): TeachConfig | null {
+  const l = list(o, "teach", 180);
+  if (l === null) return null;
+  const raw = (o.teach as { agents: Record<string, unknown>[] }).agents;
+  return { timeoutMs: l.timeoutMs, agents: l.agents.map((a, i): TeachAgent => {
+    const x = raw[i]!;
+    const what = `teach agent "${a.name}"`;
+    const max = x.max_prompt_chars ?? TEACH_MAX_PROMPT;
+    if (typeof max !== "number" || !Number.isInteger(max) || max < 1_000 || max > 1_000_000) fail(`${what}: max_prompt_chars must be an integer from 1000 to 1000000`);
+    const tools = x.tools ?? "none";
+    if (tools !== "mcp" && tools !== "none") fail(`${what}: tools must be "mcp" or "none"`);
+    const program = basename(a.argv[0]!);
+    if (tools === "mcp" && program !== "claude" && program !== "codex") fail(`${what}: "tools": "mcp" is for a claude or codex command, which the bridge gives School's tools the way each takes them; this one runs ${program}, so set "tools": "none"`);
+    return { ...a, maxPromptChars: max as number, tools: tools === "none" ? "none" : program === "claude" ? "claude" : "codex" };
+  }) };
 }
 
 /** A timeout in seconds, from 1 to 900, as milliseconds; `fallback` when it is not given. */
@@ -52,7 +87,7 @@ function seconds(v: unknown, fallback: number, where: string): number {
 }
 
 /** One list of agents, the grading, ask or author list, each name used once. */
-function agentList(list: unknown, timeoutMs: number, where: "agents" | "ask" | "author", what: string): Agent[] {
+function agentList(list: unknown, timeoutMs: number, where: "agents" | "ask" | "author" | "teach", what: string): Agent[] {
   const under = `"${where}"`;
   if (!Array.isArray(list) || list.length === 0) fail(`list at least one agent under ${under}`);
   const seen = new Set<string>();
@@ -153,15 +188,21 @@ export function usageOf(v: unknown): Usage | null {
 export type StreamLine =
   | { kind: "delta"; text: string }
   | { kind: "result"; isError: boolean; text: string | null; usage: Usage | null }
-  | { kind: "restart" } // an `api_retry` line, or a `message_start` event: a request begun again
+  | { kind: "restart" } // an `api_retry` line: the request being streamed begun again
+  | { kind: "message" } // a `message_start` event: a new request, or the same one begun again
+  | { kind: "tools"; uses: { id: string; name: string }[] } // an `assistant` line's tool_use blocks
+  | { kind: "results"; results: { id: string; isError: boolean }[] } // a `user` line's tool_result blocks
   | { kind: "other" };
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
  * One line of `claude -p --output-format stream-json --include-partial-messages --verbose`
  * (checked against Claude Code 2.1.323): a text delta is a `stream_event` line whose `event` is
  * the API's `content_block_delta` with a `text_delta`; the last line is `result`, with `is_error`,
- * the final `result` text and `usage`. Everything else, thinking deltas and lines that are not
- * JSON included, is `other`.
+ * the final `result` text and `usage`. A tool the model uses is a `tool_use` block of an `assistant`
+ * line, and its result a `tool_result` block of the `user` line that follows. Everything else,
+ * thinking deltas and lines that are not JSON included, is `other`.
  */
 export function claudeStreamLine(line: string): StreamLine {
   let o: unknown;
@@ -171,13 +212,22 @@ export function claudeStreamLine(line: string): StreamLine {
     return { kind: "other" };
   }
   if (typeof o !== "object" || o === null) return { kind: "other" };
-  const l = o as { type?: unknown; subtype?: unknown; event?: { type?: unknown; delta?: { type?: unknown; text?: unknown } }; is_error?: unknown; result?: unknown; usage?: unknown };
+  const l = o as { type?: unknown; subtype?: unknown; event?: { type?: unknown; delta?: { type?: unknown; text?: unknown } }; is_error?: unknown; result?: unknown; usage?: unknown; message?: unknown };
   if (l.type === "stream_event" && l.event?.type === "content_block_delta" && l.event.delta?.type === "text_delta" && typeof l.event.delta.text === "string") {
     return { kind: "delta", text: l.event.delta.text };
   }
   if (l.type === "system" && l.subtype === "api_retry") return { kind: "restart" };
-  if (l.type === "stream_event" && l.event?.type === "message_start") return { kind: "restart" };
+  if (l.type === "stream_event" && l.event?.type === "message_start") return { kind: "message" };
   if (l.type === "result") return { kind: "result", isError: l.is_error === true, text: typeof l.result === "string" ? l.result : null, usage: usageOf(l.usage) };
+  const content = isRecord(l.message) && Array.isArray(l.message.content) ? (l.message.content as unknown[]) : [];
+  if (l.type === "assistant") {
+    const uses = content.flatMap((b) => (isRecord(b) && b.type === "tool_use" && typeof b.id === "string" && typeof b.name === "string" ? [{ id: b.id, name: b.name }] : []));
+    if (uses.length > 0) return { kind: "tools", uses };
+  }
+  if (l.type === "user") {
+    const results = content.flatMap((b) => (isRecord(b) && b.type === "tool_result" && typeof b.tool_use_id === "string" ? [{ id: b.tool_use_id, isError: b.is_error === true }] : []));
+    if (results.length > 0) return { kind: "results", results };
+  }
   return { kind: "other" };
 }
 
