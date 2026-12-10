@@ -123,11 +123,15 @@ test("claude gets one MCP server, school, in a mode-0600 mcp.json in its run fol
   expect(existsSync(dirname(config))).toBe(false);
 });
 
-test("codex gets School's tools by -c settings naming the key's environment variable, and the key only in its environment; the folder is gone afterwards", async () => {
+// loadConfig refuses `"tools": "mcp"` for codex until RFC 11 task 15 shows its shell and its other MCP
+// servers off (§5.5). The construction that task will use is kept, and tested here on a config built
+// past that check.
+test("codex's construction, kept for RFC 11 task 15: -c settings naming the key's environment variable, the key only in its environment; the folder is gone afterwards", async () => {
   mkdirSync(join(dir, "codex"));
   const codex = plainAgent(join(dir, "codex"), "codex",
     `${RECORD}\n'${process.execPath}' '${MCP_CALL}' read_progress '{}' "$@" || exit 9\nprintf 'Codex answers.'`);
-  const cfg = teach([{ name: "codex", tools: "mcp", output: "text", command: `${codex} ${gates} {prompt}` }]);
+  const loaded = teach([{ name: "codex", tools: "none", output: "text", command: `${codex} ${gates} {prompt}` }]);
+  const cfg: TeachConfig = { ...loaded, agents: [{ ...loaded.agents[0]!, tools: "codex" }] };
   const { lines, on } = collect();
   const r = await runTeach(cfg, job(), on);
   expect(r).toMatchObject({ status: "succeeded", agent: "codex", usage: null, omitted: 0 });
@@ -224,14 +228,14 @@ test("a failure after the first delta ends the turn as failed, and no other agen
 });
 
 test("a tools-mcp agent whose tool calls the bridge cannot see does not fall back once it has run", async () => {
-  mkdirSync(join(dir, "codex"));
-  const codex = plainAgent(join(dir, "codex"), "codex", "exit 1");
+  mkdirSync(join(dir, "claude-json"));
+  const unseen = plainAgent(join(dir, "claude-json"), "claude", "exit 1");
   const cfg = teach([
-    { name: "codex", tools: "mcp", output: "text", command: `${codex} {prompt}` },
+    { name: "unseen", tools: "mcp", output: "claude-json", command: `${unseen} {prompt}` },
     { name: "second", steps: [{ mark: "second-ran" }, { result: "x" }] },
   ]);
   const r = await runTeach(cfg, job(), collect().on);
-  expect(r).toMatchObject({ status: "failed", agent: "codex", error: "exit 1" });
+  expect(r).toMatchObject({ status: "failed", agent: "unseen", error: "exit 1" });
   expect(r.attempts).toHaveLength(1);
   expect(reached("second-ran")).toBe(false);
 });
@@ -262,18 +266,21 @@ test("the teach list is optional; its timeout defaults to 180 s, each agent's bu
   expect(loadConfig({ agents: grader }).teach).toBeNull();
   const c = loadConfig({ agents: grader, teach: { agents: [
     { name: "claude", command: "/opt/bin/claude -p {prompt}", output: "claude-stream-json", tools: "mcp" },
-    { name: "codex", command: "codex exec -o {output_file}", tools: "mcp", max_prompt_chars: 120_000, timeout_seconds: 60 },
+    { name: "codex", command: "codex exec -o {output_file}", tools: "none", max_prompt_chars: 120_000, timeout_seconds: 60 },
     { name: "plain", command: "llm {prompt}" },
   ] } });
   expect(c.teach).toEqual({ timeoutMs: 180_000, agents: [
     { name: "claude", argv: ["/opt/bin/claude", "-p", "{prompt}"], output: "claude-stream-json", timeoutMs: 180_000, enabled: true, maxPromptChars: 200_000, tools: "claude" },
-    { name: "codex", argv: ["codex", "exec", "-o", "{output_file}"], output: "text", timeoutMs: 60_000, enabled: true, maxPromptChars: 120_000, tools: "codex" },
+    { name: "codex", argv: ["codex", "exec", "-o", "{output_file}"], output: "text", timeoutMs: 60_000, enabled: true, maxPromptChars: 120_000, tools: "none" },
     { name: "plain", argv: ["llm", "{prompt}"], output: "text", timeoutMs: 180_000, enabled: true, maxPromptChars: 200_000, tools: "none" },
   ] });
 });
 
 test.each([
-  [{ tools: "mcp", command: "llm {prompt}" }, /teach agent "x": "tools": "mcp" is for a claude or codex command/],
+  [{ tools: "mcp", command: "llm {prompt}" }, /teach agent "x": "tools": "mcp" is only for a claude command/],
+  // RFC 11 §5.5 and Table 5.6: codex gets School's tools only once task 15 shows its shell and its
+  // own MCP servers off.
+  [{ tools: "mcp", command: "/usr/local/bin/codex exec {prompt}" }, /teach agent "x": "tools": "mcp" is refused for codex until RFC 11 task 15/],
   [{ tools: "all" }, /teach agent "x": tools must be "mcp" or "none"/],
   [{ max_prompt_chars: 0 }, /teach agent "x": max_prompt_chars must be an integer from 1000 to 1000000/],
   [{ max_prompt_chars: 1_000_001 }, /max_prompt_chars must be an integer from 1000 to 1000000/],
