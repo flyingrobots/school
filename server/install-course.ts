@@ -272,7 +272,7 @@ export function courseInstaller(sources: InstallSources): (body: unknown) => Pro
  * flyingrobots/school#362). Every step that moves, deletes or walks a path in the store checks it
  * with lstat first, but Node has no renameat or unlinkat, so a parent swapped for a symlink between
  * the check and the step is followed. That is closed by who can make the swap: the store, its
- * `staging/` and its `courses/` must be real folders of School's own user that no other user can
+ * `staging/`, `courses/` and `drafts/` must be real folders of School's own user that no other user can
  * write, and every folder above the store must be School's user's or root's and not writable by
  * others, unless it has the sticky bit (as /tmp has), where no user can rename another's entry. Then
  * only School's own user, or root, can swap anything in the store, and either can already do whatever
@@ -293,7 +293,8 @@ export function storeProblem(store: string, uid: number | undefined = process.ge
       if (writable(s.mode)) return `${what} (${p}) can be written by users other than School's`;
       return null;
     };
-    return own(real, "the course store") ?? own(join(real, "staging"), "the course store's staging/") ?? own(join(real, "courses"), "the course store's courses/");
+    return own(real, "the course store") ?? own(join(real, "staging"), "the course store's staging/") ?? own(join(real, "courses"), "the course store's courses/")
+      ?? own(join(real, "drafts"), "the course store's drafts/");
   } catch (e) {
     return `School cannot check the course store (${store}): ${e instanceof Error ? e.message : String(e)}`;
   }
@@ -346,7 +347,7 @@ function walkStore(store: string, uid: number): { real: string } | { problem: st
 
 /**
  * Makes the course store ready at start, before any sweep: its path is followed and judged
- * (walkStore), the store, its `staging/` and its `courses/` made at its real path if missing (mode
+ * (walkStore), the store, its `staging/`, `courses/` and `drafts/` (RFC 9 §5.4) made at its real path if missing (mode
  * 0755, as School's user), and all of it judged again (storeProblem). The store's real path, which
  * School then uses for everything so that no symlink on the path is followed after start, or a
  * problem in words; nothing is made under an unsafe folder. With no POSIX users, the path as resolved.
@@ -358,7 +359,7 @@ export function openStore(store: string, uid: number | undefined = process.getui
     const walked = walkStore(store, uid);
     if ("problem" in walked) return walked;
     real = walked.real;
-    for (const p of [real, join(real, "staging"), join(real, "courses")]) mkdirSync(p, { recursive: true, mode: 0o755 });
+    for (const p of [real, join(real, "staging"), join(real, "courses"), join(real, "drafts")]) mkdirSync(p, { recursive: true, mode: 0o755 });
   } catch (e) {
     return { problem: `School cannot make the course store (${store}): ${e instanceof Error ? e.message : String(e)}` };
   }

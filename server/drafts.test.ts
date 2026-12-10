@@ -170,7 +170,8 @@ describe("buildDraft: hostile files are refused with their reason", () => {
 
   test("DRAFT-8: a file over RFC 7's size limit is refused before anything is written", async () => {
     const store = newStore();
-    const got = await buildDraft(request(store, { files: returned({ "reference/big.md": "x".repeat(101) }), limits: { fileBytes: 100 } }));
+    // RFC 7 Table 6.2: 8 MiB in one installed file.
+    const got = await buildDraft(request(store, { files: returned({ "reference/big.md": "x".repeat(8 * 1024 * 1024 + 1) }) }));
     expect(got).toEqual({ ok: false, refusal: { stage: "files", reason: "file-too-large", path: "reference/big.md", message: expect.any(String) } });
     expect(entries(join(store, "drafts"))).toEqual([]);
   });

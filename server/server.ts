@@ -23,6 +23,7 @@ import { authoringStatus } from "./skill.ts";
 import { feedbackSpeech, htmlText, lessonSpeech, SEGMENT, SpeakRequest, toSpeech, UTTERANCE } from "./speak.ts";
 import { PREVIEW_TTL_MS, previewInstall, sweepStaging, type PreviewAnswer, type Previews } from "./install-preview.ts";
 import { courseInstaller, installStatus, openStore, sweepCourses, type InstallAnswer } from "./install-course.ts";
+import { sweepDrafts, undecidedDrafts } from "./drafts.ts";
 
 let config;
 let bridgeCfg;
@@ -166,6 +167,9 @@ try {
 // A folder in the store's courses/ that is no current install's (RFC 7 §5.1): an earlier version,
 // or one a crash left between moving it there and recording it. Deleted before anything is served.
 if (STORE !== null) sweepCourses(STORE, new Set((await school.installedCourses()).map((c) => c.id)));
+// A folder in the store's drafts/ whose draft the record holds no undecided row for (RFC 9 Table 5.4):
+// a decided draft, one of a course no longer installed, or one a crash left before it was recorded.
+if (STORE !== null) sweepDrafts(STORE, await undecidedDrafts(school));
 for (const l of first.listed) if (l.kind === "unavailable") console.error(`school: course ${JSON.stringify(l.course.name)} is listed but not served: ${l.course.reason}`);
 
 // Static files come only from configured mounts; lesson sources and state are never served raw.

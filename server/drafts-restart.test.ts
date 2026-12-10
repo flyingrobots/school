@@ -95,7 +95,9 @@ describe("School's start sweeps drafts/ by the record", () => {
   });
 
   test("DRAFT-RESTART-2: the install a draft was based on is still served after the sweep", async () => {
-    const listed = (await (await fetch(`${school!.url}/api/courses`)).json()) as { name: string }[];
-    expect(listed.map((c) => c.name)).toContain(COURSE);
+    const listed = (await (await fetch(`${school!.url}/api/courses`)).json()) as { name: string; lessons: number | null; lessonsError?: string }[];
+    const entry = listed.find((c) => c.name === COURSE);
+    // Served, not listed as unavailable: both of the example course's lessons, and no error.
+    expect({ lessons: entry?.lessons, lessonsError: entry?.lessonsError }).toEqual({ lessons: 2, lessonsError: undefined });
   });
 });

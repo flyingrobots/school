@@ -1,6 +1,6 @@
 // School's use cases (RFC 3, §4). Each takes values already parsed at the edge, talks only to
 // ports, and returns plain data for the driving adapter to serialise.
-import type { Aid, AidTracking, AskQuestion, AskResult, Block, Contradiction, Conversation, ReplyRecord, ReplyResult, CourseInstall, CourseProgress, DecisionChoice, DecisionNote, DecisionNoteInput, DecisionNoteResult, DueItem, Encounter, EvidenceRow, ExplanationState, ExplanationSubmission, Exposure, ExposureKind, ExposureResult, Grading, GradingRecord, InstallResult, InstalledCourse, LastStudied, LatestFeedback, LessonProgress, MasteryRollup, Pitch, Recorded, RecordedExposureKind, ReviewNote, ReviewReason, SaveResult, Source, Submission, SubmitResult, ViewEvent } from "./model.ts";
+import type { Aid, AidTracking, AskQuestion, AskResult, Block, Contradiction, Conversation, ReplyRecord, ReplyResult, CourseInstall, CourseProgress, DecisionChoice, DecisionNote, DecisionNoteInput, DecisionNoteResult, DueItem, Encounter, EvidenceRow, ExplanationState, ExplanationSubmission, Exposure, ExposureKind, ExposureResult, Grading, GradingRecord, InstallResult, InstalledCourse, LastStudied, LatestFeedback, LessonProgress, MasteryRollup, Pitch, Recorded, RecordedExposureKind, RecordedRequest, ReviewNote, ReviewReason, SaveResult, Source, Submission, SubmitResult, ViewEvent } from "./model.ts";
 import type { Clock, Grader, LearningRecord } from "./ports.ts";
 import { choosePitch, explainScope, quizIdsIn, type ExplainScope } from "./explain-pitch.ts";
 
@@ -120,6 +120,8 @@ export interface School {
   installedCourses(): Promise<InstalledCourse[]>;
   /** Record an install (RFC 7 §7) at the clock's now; it becomes its name's current install, untrusted. */
   installCourse(i: CourseInstall): Promise<InstallResult>;
+  /** The course's authoring requests (RFC 9 §5.5), each with its drafts and their decisions, in the record's order. */
+  courseAuthoring(course: string): Promise<RecordedRequest[]>;
   /** The quizzes among `blocks` due for review now, each with its reason in words. */
   /** `tz`: the zone the reason names its day in; the server's when absent. */
   dueNow(course: string, blocks: readonly string[], tz?: string): Promise<{ item: DueItem; reason: string }[]>;
@@ -217,6 +219,7 @@ export function createSchool(ports: { record: LearningRecord; grader: Grader; cl
     timeZone: () => record.timeZone(),
     installedCourses: () => record.installedCourses(),
     installCourse: (i) => record.installCourse(i, clock.now()),
+    courseAuthoring: (course) => record.courseAuthoring(course),
     chooseTimeZone: (zone) => record.chooseTimeZone(zone, clock.now()),
     async latestFeedback() {
       const f = await record.latestFeedback();
