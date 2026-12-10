@@ -371,3 +371,50 @@ type ExplainRequest {
 type ExplainResult {
   status: StoreStatus!
 }
+
+# ---- Teacher conversations, their keys and tool calls (RFC 11 §5.4, §5.6) ----------------------
+
+type TeacherTurn {
+  conversationId: String!
+  questionId: String!
+  encounterId: String!
+  passage: String
+  keySha256: String
+  text: String!
+}
+
+type TeacherTurnResult {
+  status: StoreStatus!
+}
+
+enum TeacherTool { read_course read_progress read_notes write_note web_search propose_lesson_change }
+
+enum ToolCallStatus { ok refused limit failed }
+
+# One tool call, to store. Its `arguments` and `result` are left out: each is any JSON object, which
+# GraphQL has no type for. check.ts compares the rest.
+type ToolCallRecord {
+  callId: String!
+  questionId: String!
+  ordinal: Int!
+  tool: TeacherTool!
+  status: ToolCallStatus!
+  agent: String
+  ms: Int!
+}
+
+type ToolCallResult {
+  status: StoreStatus!
+}
+
+enum KeyEvent { issued revoked expired }
+
+type TeacherKeyEvent {
+  conversationId: String!
+  keySha256: String!
+  event: KeyEvent!
+}
+
+type TeacherKeyResult {
+  status: StoreStatus!
+}

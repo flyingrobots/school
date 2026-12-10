@@ -190,6 +190,8 @@ export interface GradingSucceeded {
 
 export type GradingSucceededStatus = "succeeded";
 
+export type KeyEvent = "issued" | "revoked" | "expired";
+
 export interface LastStudied {
   course: string;
   lesson: string;
@@ -342,6 +344,47 @@ export interface SubmitRejected {
 export type SubmitRejectedStatus = "rejected";
 
 export type SubmitResult = SubmitAccepted | SubmitConflict | SubmitRejected;
+
+export interface TeacherKeyEvent {
+  conversationId: string;
+  keySha256: string;
+  event: KeyEvent;
+}
+
+export interface TeacherKeyResult {
+  status: StoreStatus;
+}
+
+export type TeacherTool = "read_course" | "read_progress" | "read_notes" | "write_note" | "web_search" | "propose_lesson_change";
+
+export interface TeacherTurn {
+  conversationId: string;
+  questionId: string;
+  encounterId: string;
+  passage: string | null;
+  keySha256: string | null;
+  text: string;
+}
+
+export interface TeacherTurnResult {
+  status: StoreStatus;
+}
+
+export interface ToolCallRecord {
+  callId: string;
+  questionId: string;
+  ordinal: number;
+  tool: TeacherTool;
+  status: ToolCallStatus;
+  agent: string | null;
+  ms: number;
+}
+
+export interface ToolCallResult {
+  status: StoreStatus;
+}
+
+export type ToolCallStatus = "ok" | "refused" | "limit" | "failed";
 
 export type Verdict = "meets" | "partly" | "misses";
 

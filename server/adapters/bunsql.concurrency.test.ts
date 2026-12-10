@@ -13,7 +13,8 @@
 // Bun.SQL tests it needs SCHOOL_TEST_POSTGRES_URL and skips without it; CI provides one, and its
 // gate (server/testing/postgres-gate.ts) fails the build if any test here skipped or failed.
 import { describe, expect, test } from "bun:test";
-import type { AskQuestion, Block, CourseInstall, ExplainRequest, SubmitResult } from "../core/model.ts";
+import { createHash } from "node:crypto";
+import type { AskQuestion, Block, CourseInstall, ExplainRequest, SubmitResult, TeacherTurn, ToolCallRecord } from "../core/model.ts";
 import type { LearningRecord } from "../core/ports.ts";
 import { scratchPostgres, TEST_POSTGRES_URL as URL_ } from "../testing/postgres.ts";
 import { APP } from "./database.ts";
@@ -486,6 +487,107 @@ describe.skipIf(URL_ === undefined)("Bun.SQL concurrency on a real Postgres (SCH
     }
   }, SLOW);
 
+  // Teacher conversations (RFC 11 §5.6; flyingrobots/school#385): ask_teacher takes ask's two
+  // advisory locks, conversation then turn, and then one per key hash, so turns at once on one
+  // conversation agree on one order, a turn resent at the same moment is stored once with one
+  // exposure, and one key hash is issued to one conversation. record_tool_call and
+  // teacher_key_event store a call or an event once.
+  let minted = 0;
+  const keyHash = () => createHash("sha256").update(`race-key-${++minted}`).digest("hex");
+  const firstTurn = (encounterId: string, o: Partial<TeacherTurn> = {}): TeacherTurn =>
+    ({ conversationId: uuid(), questionId: uuid(), encounterId, passage: null, keySha256: keyHash(), text: "Can you help?", ...o });
+  const nextTurn = (encounterId: string, conversationId: string, text: string): TeacherTurn =>
+    ({ conversationId, questionId: uuid(), encounterId, passage: null, keySha256: null, text });
+  const doTeach = (r: LearningRecord, t: TeacherTurn) => (): Promise<Told> => r.askTeacher(t, NOW);
+  const toolCall = (questionId: string, o: Partial<ToolCallRecord> = {}): ToolCallRecord =>
+    ({ callId: uuid(), questionId, ordinal: 1, tool: "read_progress", arguments: {}, status: "ok", result: {}, agent: "claude", ms: 1, ...o });
+  const doCall = (r: LearningRecord, c: ToolCallRecord) => (): Promise<Told> => r.recordToolCall(c, NOW);
+  const keys = async (admin: Pool, conversationId: string) =>
+    [...await admin.unsafe("SELECT key_sha256, event FROM school.teacher_keys WHERE conversation_id = $1 ORDER BY seq", [conversationId])] as
+      { key_sha256: string; event: string }[];
+
+  test(`10 teacher turns at once on one conversation: all stored, and they agree on one order, each turn's exposure just before it (${REPS} times)`, async () => {
+    const s = await setup(10);
+    for (let i = 0; i < REPS; i++) {
+      const e = await open(s.record, `l${i}`);
+      const first = firstTurn(e.id);
+      await s.record.askTeacher(first, NOW);
+      const all = Array.from({ length: 10 }, (_, k) => nextTurn(e.id, first.conversationId, `Turn ${k + 1}?`));
+      const { results, waiting } = await race(s, "school.questions", "ask_teacher", all.map((t) => doTeach(s.record, t)));
+      expect(waiting.size).toBe(10);
+      expect(values(results).map((x) => x.status)).toEqual(Array(10).fill("stored"));
+      const rows = await asked(s.admin, e.id);
+      expect(rows).toHaveLength(11);
+      // One order: exposure, turn, exposure, turn, ... with nothing of another turn between a turn and its exposure.
+      const order = rows.flatMap((x) => [x.exposure_seq, x.seq]);
+      expect(order).toEqual([...order].sort((x, y) => x - y));
+      const [c] = await s.record.teacherConversations("c", `l${i}`);
+      expect(c!.turns.map((t) => t.questionId)).toEqual(rows.map((x) => x.question_id));
+    }
+  }, SLOW);
+
+  test(`the same first teacher turn twice at once: one stored and one duplicate, with one exposure and one key (${REPS} times)`, async () => {
+    const s = await setup(2);
+    for (let i = 0; i < REPS; i++) {
+      const e = await open(s.record, `l${i}`);
+      const t = firstTurn(e.id);
+      const { results, waiting } = await race(s, "school.questions", "ask_teacher", [doTeach(s.record, t), doTeach(s.record, t)]);
+      expect(waiting.size).toBe(2);
+      expect(values(results).map((x) => x.status).sort()).toEqual(["duplicate", "stored"]);
+      expect((await asked(s.admin, e.id)).map((x) => x.question_id)).toEqual([t.questionId]);
+      expect(await helps(s.admin, e.id)).toBe(1);
+      expect(await keys(s.admin, t.conversationId)).toEqual([{ key_sha256: t.keySha256!, event: "issued" }]);
+    }
+  }, SLOW);
+
+  test(`two conversations opened at once with one key hash: one stored and one rejected, the key issued once (${REPS} times)`, async () => {
+    const s = await setup(2);
+    for (let i = 0; i < REPS; i++) {
+      const e = await open(s.record, `l${i}`);
+      const a = firstTurn(e.id);
+      const b = firstTurn(e.id, { keySha256: a.keySha256 });
+      const { results, waiting } = await race(s, "school.questions", "ask_teacher", [doTeach(s.record, a), doTeach(s.record, b)]);
+      expect(waiting.size).toBe(2);
+      expect(values(results).map((x) => x.status).sort()).toEqual(["rejected", "stored"]);
+      expect(await helps(s.admin, e.id)).toBe(1);
+      expect((await s.admin.unsafe("SELECT count(*)::int AS n FROM school.teacher_keys WHERE key_sha256 = $1", [a.keySha256]))[0].n).toBe(1);
+    }
+  }, SLOW);
+
+  test(`the same tool call twice at once, and two calls with one ordinal: stored and duplicate, stored and rejected, one row each (${REPS} times)`, async () => {
+    const s = await setup(2);
+    for (let i = 0; i < REPS; i++) {
+      const e = await open(s.record, `l${i}`);
+      const t = firstTurn(e.id);
+      await s.record.askTeacher(t, NOW);
+      const c = toolCall(t.questionId);
+      const same = await race(s, "school.questions", "record_tool_call", [doCall(s.record, c), doCall(s.record, c)]);
+      expect(same.waiting.size).toBe(2);
+      expect(values(same.results).map((x) => x.status).sort()).toEqual(["duplicate", "stored"]);
+      const two = await race(s, "school.questions", "record_tool_call",
+        [doCall(s.record, toolCall(t.questionId, { ordinal: 2 })), doCall(s.record, toolCall(t.questionId, { ordinal: 2, tool: "read_notes" }))]);
+      expect(two.waiting.size).toBe(2);
+      expect(values(two.results).map((x) => x.status).sort()).toEqual(["rejected", "stored"]);
+      expect((await s.admin.unsafe("SELECT ordinal FROM school.teacher_tool_calls WHERE question_id = $1 ORDER BY seq", [t.questionId])).map((x: { ordinal: number }) => x.ordinal))
+        .toEqual([1, 2]);
+    }
+  }, SLOW);
+
+  test(`a key revoked and expired at once: one stored and one conflict, the key ended once (${REPS} times)`, async () => {
+    const s = await setup(2);
+    for (let i = 0; i < REPS; i++) {
+      const e = await open(s.record, `l${i}`);
+      const t = firstTurn(e.id);
+      await s.record.askTeacher(t, NOW);
+      const end = (event: "revoked" | "expired") => (): Promise<Told> =>
+        s.record.teacherKeyEvent({ conversationId: t.conversationId, keySha256: t.keySha256!, event }, NOW);
+      const { results, waiting } = await race(s, "school.conversations", "teacher_key_event", [end("revoked"), end("expired")]);
+      expect(waiting.size).toBe(2);
+      expect(values(results).map((x) => x.status).sort()).toEqual(["conflict", "stored"]);
+      expect((await keys(s.admin, t.conversationId)).map((x) => x.event).length).toBe(2);
+    }
+  }, SLOW);
+
   test(`the same reply twice at once: one stored and one duplicate, one row (${REPS} times)`, async () => {
     const s = await setup(2);
     for (let i = 0; i < REPS; i++) {
@@ -564,6 +666,21 @@ describe.skipIf(URL_ === undefined)("Bun.SQL concurrency on a real Postgres (SCH
       await expect(rr.recordReply({ questionId: q.questionId, status: "failed", text: "", error: "x", sources: [], agent: null, model: null, usage: null }, NOW))
         .rejects.toThrow(/READ COMMITTED/);
       expect((await s.admin.unsafe("SELECT count(*)::int AS n FROM school.replies"))[0].n).toBe(0);
+    }, SLOW);
+
+    test("ask_teacher, record_tool_call and teacher_key_event refuse to run under it, and store nothing", async () => {
+      const s = await setup(1);
+      const rr = postgresRecord(repeatableRead(s.pool));
+      const e = await open(s.record, "l");
+      await expect(rr.askTeacher(firstTurn(e.id), NOW)).rejects.toThrow(/READ COMMITTED/);
+      expect((await s.admin.unsafe("SELECT count(*)::int AS n FROM school.exposures"))[0].n).toBe(0);
+      expect((await s.admin.unsafe("SELECT count(*)::int AS n FROM school.teacher_keys"))[0].n).toBe(0);
+      const t = firstTurn(e.id);
+      await s.record.askTeacher(t, NOW);
+      await expect(rr.recordToolCall(toolCall(t.questionId), NOW)).rejects.toThrow(/READ COMMITTED/);
+      expect((await s.admin.unsafe("SELECT count(*)::int AS n FROM school.teacher_tool_calls"))[0].n).toBe(0);
+      await expect(rr.teacherKeyEvent({ conversationId: t.conversationId, keySha256: t.keySha256!, event: "revoked" }, NOW)).rejects.toThrow(/READ COMMITTED/);
+      expect((await s.admin.unsafe("SELECT count(*)::int AS n FROM school.teacher_keys"))[0].n).toBe(1);
     }, SLOW);
 
     test("explain_more refuses to run under it, and stores nothing", async () => {

@@ -15,6 +15,7 @@ import {
   AuthoringDecision, AuthoringDraft, AuthoringRequest, AuthoringResult, DecisionResult, DraftResult, RecordedRequest, CourseProgress,
   AskQuestion, AskResult, Conversation, ExplainRequest, ExplainResult, ReplyRecord, ReplyResult, CourseInstall, Aid, Block, DecisionNote, InstallResult, InstalledCourse, RemovalResult, TrustResult, DecisionNoteResult, DueItem, Encounter, EvidenceKind, EvidenceRow, ExplanationState, ExposureResult, Grading,
   Findings, LastStudied, LatestFeedback, LessonProgress, Mastery, MasteryRollup, Recorded, SaveResult, Seq, StudyDay, SubmitResult, type ExplainBlock,
+  TeacherConversation, TeacherKeyEvent, TeacherKeyResult, TeacherTurn, TeacherTurnResult, ToolCallRecord, ToolCallResult,
 } from "../core/model.ts";
 import type { LearningRecord } from "../core/ports.ts";
 import type { Sql } from "./sql.ts";
@@ -55,6 +56,7 @@ const Due = z.object({ item: DueItem });
 const Held = z.object({ item: Mastery });
 const Rolled = z.object({ item: MasteryRollup });
 const Talked = z.object({ conversation: Conversation });
+const Taught = z.object({ conversation: TeacherConversation });
 const Studied = z.object({ course: z.string(), lesson: z.string(), at: time });
 const InstalledRow = z.object({
   id: z.string(), course: z.string(), source: z.string(), url: z.string().nullable(), bundle_sha256: z.string().nullable(), commit: z.string(),
@@ -274,5 +276,27 @@ export function postgresRecord(sql: Sql): LearningRecord {
 
     lessonConversations: async (course, lesson) =>
       (await rows("lesson_conversations", course, lesson)).map((row) => Talked.parse(row).conversation),
+
+    // Parsed first, as ask is: a turn the model trims is stored trimmed, and a key that is not a
+    // SHA-256 never reaches the record. The tables check again.
+    askTeacher: async (input, now) => {
+      const t = TeacherTurn.parse(input);
+      return TeacherTurnResult.parse({ status: await value("ask_teacher", t.conversationId, t.questionId, t.encounterId, t.passage, t.keySha256, t.text, now) });
+    },
+
+    // arguments and result go as values for their jsonb parameters, like a reply's sources.
+    recordToolCall: async (input, now) => {
+      const c = ToolCallRecord.parse(input);
+      return ToolCallResult.parse({ status: await value("record_tool_call",
+        c.callId, c.questionId, c.ordinal, c.tool, c.arguments, c.status, c.result, c.agent, c.ms, now) });
+    },
+
+    teacherKeyEvent: async (input, now) => {
+      const e = TeacherKeyEvent.parse(input);
+      return TeacherKeyResult.parse({ status: await value("teacher_key_event", e.conversationId, e.keySha256, e.event, now) });
+    },
+
+    teacherConversations: async (course, lesson) =>
+      (await rows("teacher_conversations", course, lesson)).map((row) => Taught.parse(row).conversation),
   };
 }

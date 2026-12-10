@@ -270,7 +270,7 @@ The record is Postgres, built by the numbered migrations in `server/db/migration
 `0002_exposures.sql`, `0003_last_studied.sql`, `0004_decision_notes.sql`, `0005_read_committed.sql`,
 `0006_due_review.sql`, `0007_since_last_here.sql`, `0008_study_days.sql`, `0009_time_zone_choices.sql`,
 `0010_course_installs.sql`, `0011_mastery.sql`, `0012_ai_help.sql`, `0013_mastery_rollup.sql`,
-`0014_faded_review.sql`, `0015_course_progress.sql`, `0016_authoring.sql`, `0017_conversations.sql`, `0018_explanations.sql`) and reached only through the functions they define[^rfc3]. Its rules are SQL so
+`0014_faded_review.sql`, `0015_course_progress.sql`, `0016_authoring.sql`, `0017_conversations.sql`, `0018_explanations.sql`, `0019_teacher_conversations.sql`) and reached only through the functions they define[^rfc3]. Its rules are SQL so
 that server code does not have to be trusted to keep them[^adr9]. This section states what those
 rules guarantee, and what they do not.
 
@@ -540,6 +540,53 @@ the tables refuse raises, storing nothing; a resend of a stored request still an
 and one whose conversation id is taken `rejected`, before anything is stored. Nothing calls `explainMore` yet; the route
 that will is RFC 8 step 3 (flyingrobots/school#250).
 
+Teacher conversations are migration 0019 (RFC 11 §5.4, §5.6, Table 5.7 row 1,
+flyingrobots/school#385), kept in the same three tables and two more. A conversation of kind `teacher`
+is about a whole lesson: its `block_id` is NULL exactly then (`conversations_kind_block`), and its
+`passage` is the words the learner selected, or NULL (`conversations_kind_passage` now requires a
+passage for `ask`, refuses one for `explain`, and allows either for `teacher`). Each turn is a
+question in `questions`, with its own `ai-help` exposure, and its reply is stored with
+`school.record_reply` as any reply is. `teacher_keys` holds each event of the conversation's key, by
+the key's SHA-256 in lower-case hex and never the key itself (`teacher_keys_sha256`): `issued`, then
+at most one of `revoked` or `expired`. A hash is issued once, to one conversation
+(`teacher_keys_issued`), and ends once (`teacher_keys_ended`). `teacher_tool_calls` holds every tool
+call of a turn, refused or not: its `ordinal` among the turn's calls, unique within the turn
+(`teacher_tool_calls_turn_ordinal`); the tool, one of RFC 11 Table 5.3's six; its arguments and
+result, each a JSON object; its status (`ok`, `refused`, `limit` or `failed`); the agent, when known;
+and how many milliseconds it took. Both tables are append-only, and every time they hold is from year
+1 to year 9999 UTC.
+
+`school.ask_teacher(conversation_id, question_id, encounter_id, passage, key_sha256, text, at)` is the
+port's `askTeacher`. In one transaction it opens the conversation on its first turn and issues its
+key's hash, records the turn's `ai-help` exposure through `record_lesson_help`, and stores the turn,
+so the conversation, the key, the exposure and the turn take increasing `seq`, and every quiz answer
+and explanation after the turn in its encounter is aided. It answers `stored`; `duplicate` for the
+same id and the same turn (on a first turn, the same passage and key hash too); `conflict` for the
+same id and another turn, a question or an explain request; or `rejected`, storing nothing, when the
+encounter does not exist or does not track aid, a new conversation has no key hash or one already
+issued, or a later turn names a conversation that is not a teacher one, gives a passage or a key
+hash, or is in an encounter of another lesson. It takes `ask`'s advisory locks in `ask`'s order, then
+one for the key hash, so it refuses to run under anything but READ COMMITTED. 0019 replaces
+`school.ask` only so that it never continues a teacher conversation (`rejected`) and calls a teacher
+turn under its id a `conflict`, and `school.lesson_conversations` only so that it leaves teacher
+conversations out.
+
+`school.record_tool_call(call_id, question_id, ordinal, tool, arguments, status, result, agent, ms, at)`,
+the port's `recordToolCall`, stores one call: `stored`; `duplicate` for the same id and the same call;
+`conflict` for the same id and another; or `rejected` when there is no such turn, the turn is not of a
+teacher conversation, or another call of the turn has the ordinal.
+`school.teacher_key_event(conversation_id, key_sha256, event, at)`, the port's `teacherKeyEvent`,
+stores one key event: `issued` gives a conversation a new key only once every key it was issued has
+ended, so it holds one live key at most; `revoked` and `expired` end a key issued to that
+conversation. It answers `duplicate` when the hash already has that event in the conversation,
+`conflict` when the hash is issued to another conversation or the key already ended the other way,
+and `rejected` for no such teacher conversation, an end of a key it was never issued, or an issue
+while its key is live. `school.teacher_conversations(course, lesson)`, the port's
+`teacherConversations`, reads a lesson's teacher conversations in `seq` order, each with its turns in
+`seq` order, each turn's tool calls in `seq` order and its reply; it never returns a key or a hash.
+Nothing calls them yet: the tool endpoint and the route are RFC 11 tasks 4 and 6. Disclosures and
+notes are RFC 11 tasks 2 and 3.
+
 **Figure 3. The learning record's tables**
 
 ```mermaid
@@ -606,9 +653,9 @@ erDiagram
         uuid conversation_id UK "caller UUID"
         text course
         text lesson
-        text block_id "where the passage begins, or the block explained"
-        text kind "ask or explain"
-        text passage "at most 2,000 characters; NULL exactly for explain"
+        text block_id "where the passage begins, or the block explained; NULL exactly for teacher"
+        text kind "ask, explain or teacher"
+        text passage "at most 2,000 characters; set for ask, NULL for explain, either for teacher"
         timestamptz at
     }
     QUESTIONS {
@@ -632,6 +679,28 @@ erDiagram
         text model
         jsonb usage "token counts, when reported"
         text error "set exactly when failed"
+        timestamptz at
+    }
+    CONVERSATIONS ||--o{ TEACHER_KEYS : "is opened by"
+    QUESTIONS ||--o{ TEACHER_TOOL_CALLS : "makes"
+    TEACHER_KEYS {
+        bigint seq PK
+        uuid conversation_id FK "a teacher conversation"
+        text key_sha256 "the key's SHA-256, never the key"
+        text event "issued, revoked or expired"
+        timestamptz at
+    }
+    TEACHER_TOOL_CALLS {
+        bigint seq PK
+        uuid call_id UK "caller UUID"
+        uuid question_id FK "the turn"
+        integer ordinal "unique within the turn, from 1"
+        text tool "one of the six of RFC 11 Table 5.3"
+        jsonb arguments "an object"
+        text status "ok, refused, limit or failed"
+        jsonb result "an object"
+        text agent
+        bigint ms
         timestamptz at
     }
     ENCOUNTERS |o--o{ DECISION_NOTES : "is chosen for"
@@ -718,13 +787,14 @@ erDiagram
 *Figure 3. The learning record's tables, in schema `school`. Every row takes its `seq` from one
 shared sequence, so "before" and "after" across tables compare `seq`, never `at`. `VIEWS` (page
 views) and `TIME_ZONE_CHOICES` (the learner's time zone) are omitted. `EXPOSURES` is written by `POST /api/exposure`, which the
-lesson page calls for each help it shows, and by `school.ask` and `school.explain_more`, through `record_lesson_help`, for each question about a passage (RFC 6) and each Explain more request (RFC 8).*
+lesson page calls for each help it shows, and by `school.ask`, `school.explain_more` and `school.ask_teacher`, through `record_lesson_help`, for each question about a passage (RFC 6), each Explain more request (RFC 8) and each teacher turn (RFC 11).*
 
 | Rule | How it is enforced | What it does not cover |
 | --- | --- | --- |
 | Rows are never updated, deleted or truncated | `BEFORE UPDATE OR DELETE` row triggers and `BEFORE TRUNCATE` statement triggers on every table | The owner or the superuser can drop a trigger. Guard rails, not tamper-proofing. |
 | The server can only call the public functions | `school_app` has `EXECUTE` on them by name and no table privilege; `EXECUTE` is revoked from `PUBLIC`; the server's record refuses any other statement | A process holding the superuser or owner URL: on Postgres only the migrate job and the backup service do; on PGlite the server's own session is the superuser. A hand grant to `school_app` the login check cannot detect (see [the login check](#the-login-check)) |
-| A question or an Explain more request is stored with its aid, or not at all | `school.ask` and `school.explain_more` each write the conversation, the `ai-help` exposure and the turn in one transaction; `questions_exposure_encounter` holds the exposure to the question's encounter; advisory locks per conversation and question, so a resend at the same moment is a `duplicate` with no second exposure | A direct `INSERT` by the owner |
+| A question, an Explain more request or a teacher turn is stored with its aid, or not at all | `school.ask`, `school.explain_more` and `school.ask_teacher` each write the conversation, the `ai-help` exposure and the turn in one transaction; `questions_exposure_encounter` holds the exposure to the question's encounter; advisory locks per conversation and question, so a resend at the same moment is a `duplicate` with no second exposure | A direct `INSERT` by the owner |
+| A teacher conversation's key is never stored | `teacher_keys_sha256` takes only 64 lower-case hex digits, so even the owner cannot store a key's own text; the port refuses any other `keySha256` before the call; no function returns a hash | Whatever the caller sends that has a hash's form: the server that mints a key must hash it before the call |
 | A resent submission stores nothing | Unique `answers.submission_id`; `school.submit` answers `duplicate`, or `conflict` for a different answer under the same id | Nothing further |
 | `correct` and `first_try` come from the snapshot | `school.submit` derives them from the encounter's stored snapshot; the client's are ignored. A partial unique index allows one first try per block and encounter, even under concurrent answers | A direct `INSERT` by the owner |
 | An acknowledged answer survives the server's crash | The 200 is sent after the function's transaction commits; a test kills the server hard and reads the answer back | On PGlite, an operating-system crash or power cut: PGlite writes through to its folder but does not `fsync`, so the last commits may be lost. Real Postgres `fsync`s each commit. Under compose, the `backup` service dumps the record every six hours and keeps 28 dumps, on the same machine ([backup and restore](../../workflows/backup-and-restore/README.md)); an answer since the last dump is not in any dump. |

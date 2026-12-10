@@ -15,10 +15,11 @@ setDefaultTimeout(30_000); // PGlite starts a whole Postgres in process.
 
 /** The functions the port calls: every one granted to school_app. */
 const PORT_FUNCTIONS = [
-  "ask", "choice_decision_notes", "choose_course_trust", "choose_time_zone", "course_authoring", "course_progress", "decide_draft", "due_review", "encounter_answers",
-  "encounter_decision_notes", "encounter_evidence", "encounter_explanations", "explain_more", "explanation", "install_course", "installed_courses", "last_studied", "latest_feedback",
-  "lesson_conversations", "lesson_progress", "mastery", "mastery_rollup", "open_encounter", "open_lesson_encounter", "record_decision_note", "record_draft", "record_exposure",
-  "record_grading", "record_lesson_help", "record_reply", "record_view", "remove_installed_course", "request_authoring", "save_explanation", "study_days", "submission_aid", "submit",
+  "ask", "ask_teacher", "choice_decision_notes", "choose_course_trust", "choose_time_zone", "course_authoring", "course_progress", "decide_draft", "due_review",
+  "encounter_answers", "encounter_decision_notes", "encounter_evidence", "encounter_explanations", "explain_more", "explanation", "install_course", "installed_courses",
+  "last_studied", "latest_feedback", "lesson_conversations", "lesson_progress", "mastery", "mastery_rollup", "open_encounter", "open_lesson_encounter",
+  "record_decision_note", "record_draft", "record_exposure", "record_grading", "record_lesson_help", "record_reply", "record_tool_call", "record_view",
+  "remove_installed_course", "request_authoring", "save_explanation", "study_days", "submission_aid", "submit", "teacher_conversations", "teacher_key_event",
   "time_zone",
 ];
 
@@ -142,6 +143,12 @@ test("every port method is one call of its function, as school_app", async () =>
   await r.explainMore({ conversationId: crypto.randomUUID(), requestId: crypto.randomUUID(), encounterId: e.id, blockId: "q1", pitch: "first",
     mastery: { scope: rolled("scope"), lesson: rolled("lesson"), course: rolled("course"), evidence: [] } }, "2026-11-21T10:00:09.000Z");
   await r.lessonConversations("c", "l1");
+  const turn = { conversationId: crypto.randomUUID(), questionId: crypto.randomUUID(), encounterId: e.id, passage: null, keySha256: "a".repeat(64), text: "Help?" };
+  await r.askTeacher(turn, "2026-11-21T10:00:10.000Z");
+  await r.recordToolCall({ callId: crypto.randomUUID(), questionId: turn.questionId, ordinal: 1, tool: "read_notes", arguments: {}, status: "ok", result: {},
+    agent: null, ms: 0 }, "2026-11-21T10:00:11.000Z");
+  await r.teacherKeyEvent({ conversationId: turn.conversationId, keySha256: "a".repeat(64), event: "revoked" }, "2026-11-21T10:00:12.000Z");
+  await r.teacherConversations("c", "l1");
   expect(seen.map((s) => FUNCTION_CALL.exec(s)![1]).sort()).toEqual(PORT_FUNCTIONS);
 });
 

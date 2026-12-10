@@ -4,6 +4,7 @@ import type {
   Aid, AidTracking, AskQuestion, AskResult, Block, Conversation, CourseInstall, DecisionChoice, DueItem, DueReviewQuery, ReviewNote, DecisionNote, DecisionNoteInput, DecisionNoteResult, Encounter, EvidenceRow, ExplainRequest, ExplainResult, ExplanationState, ExplanationSubmission, Exposure, ExposureResult, Grading, GradingInput,
   GradingRecord, InstallResult, InstalledCourse, LastStudied, LatestFeedback, LessonHelp, LessonProgress, Mastery, MasteryQuery, MasteryRollup, MasteryRollupQuery, Outcome, Recorded, RemovalResult, ReplyRecord, ReplyResult, SaveResult, SavedExplanation, StudyDay, Submission, SubmitResult, TrustResult, ViewEvent,
   AuthoringDecision, AuthoringDraft, AuthoringRequest, AuthoringResult, CourseProgress, DecisionResult, DraftResult, RecordedRequest,
+  TeacherConversation, TeacherKeyEvent, TeacherKeyResult, TeacherTurn, TeacherTurnResult, ToolCallRecord, ToolCallResult,
 } from "./model.ts";
 
 /**
@@ -143,9 +144,27 @@ export interface LearningRecord {
   recordReply(r: ReplyRecord, now: string): Promise<ReplyResult>;
   /**
    * A lesson's conversations in `seq` order, `ask` and `explain` alike, each with its turns (questions,
-   * and an explain request first) in `seq` order and their replies.
+   * and an explain request first) in `seq` order and their replies. Teacher conversations are not
+   * among them: teacherConversations reads those.
    */
   lessonConversations(course: string, lesson: string): Promise<Conversation[]>;
+  /**
+   * Store one turn of a teacher conversation, once per question id (RFC 11 §5.1, §5.6): in one write,
+   * on the first turn the conversation, about the whole lesson with no block, and its key's hash as
+   * issued; the turn's `ai-help` exposure for its encounter (as recordLessonHelp stores one); and the
+   * turn. Every quiz answer and explanation after it in that encounter is aided. Its reply is stored
+   * with recordReply under the turn's id. See TeacherTurnResult.
+   */
+  askTeacher(t: TeacherTurn, now: string): Promise<TeacherTurnResult>;
+  /** Store one tool call of a teacher turn, refused or not, once per call id (RFC 11 Table 5.5). See ToolCallResult. */
+  recordToolCall(c: ToolCallRecord, now: string): Promise<ToolCallResult>;
+  /** Store a teacher conversation's key event, by the key's hash (RFC 11 Figure 5.2). See TeacherKeyResult. */
+  teacherKeyEvent(e: TeacherKeyEvent, now: string): Promise<TeacherKeyResult>;
+  /**
+   * A lesson's teacher conversations in `seq` order, each with its turns in `seq` order, each turn's
+   * tool calls in `seq` order, and its reply. Never a key or its hash.
+   */
+  teacherConversations(course: string, lesson: string): Promise<TeacherConversation[]>;
 }
 
 /** Turns an explanation into findings, or an honest failure. Never throws for a grading failure. */
