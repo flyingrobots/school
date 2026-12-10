@@ -51,8 +51,39 @@ export class AskUnreachable extends Error {}
 export async function* readLines(
   body: ReadableStream<Uint8Array>
 ): AsyncGenerator<AskLine> {
-  void body
-  yield* []
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let held = ""
+  const parse = (raw: string): AskLine => {
+    let v: unknown
+    try {
+      v = JSON.parse(raw)
+    } catch {
+      throw new AskUnreadable("School sent a line the page could not read.")
+    }
+    const line = AskLine.safeParse(v)
+    if (!line.success)
+      throw new AskUnreadable("School sent a line the page could not read.")
+    return line.data
+  }
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      held += decoder.decode(value, { stream: true })
+      let at = held.indexOf("\n")
+      while (at !== -1) {
+        const raw = held.slice(0, at)
+        held = held.slice(at + 1)
+        if (raw.trim() !== "") yield parse(raw)
+        at = held.indexOf("\n")
+      }
+    }
+    held += decoder.decode()
+    if (held.trim() !== "") yield parse(held)
+  } finally {
+    reader.releaseLock()
+  }
 }
 
 /** A question to ask: the first of a conversation names its passage and the block where it begins. */
@@ -76,9 +107,31 @@ export async function askQuestion(
   body: AskBody,
   signal?: AbortSignal
 ): Promise<AsyncGenerator<AskLine>> {
-  void body
-  void signal
-  throw new AskUnreachable("not implemented")
+  let res: Response
+  try {
+    res = await fetch("/api/ask", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/x-ndjson",
+      },
+      body: JSON.stringify(body),
+      signal,
+    })
+  } catch (e) {
+    if (signal?.aborted) throw e
+    throw new AskUnreachable("School could not be reached.")
+  }
+  if (res.status !== 200 || res.body === null) {
+    const said = z
+      .object({ error: z.string() })
+      .safeParse(await res.json().catch(() => null))
+    throw new AskRefused(
+      res.status,
+      said.success ? said.data.error : `School answered ${res.status}.`
+    )
+  }
+  return readLines(res.body)
 }
 
 const ReplySource = z.object({
@@ -115,8 +168,10 @@ export async function lessonConversations(
   lesson: string,
   signal?: AbortSignal
 ): Promise<Conversation[]> {
-  void course
-  void lesson
-  void signal
-  return []
+  const res = await fetch(
+    `/api/courses/${encodeURIComponent(course)}/lessons/${encodeURIComponent(lesson)}/conversations`,
+    { headers: { accept: "application/json" }, signal }
+  )
+  if (!res.ok) throw new Error(`School answered ${res.status}.`)
+  return z.array(Conversation).parse(await res.json())
 }

@@ -356,7 +356,9 @@ export function createOutbox({
      * exposure never comes before an answer or exposure the learner made first.
      */
     async drained(): Promise<boolean> {
-      return true
+      await adding
+      await flush()
+      return (await queue(await opening)).length === 0
     },
 
     /** The submissions still waiting, oldest first, each with what School will say to it. Read only to mark them pending. */
