@@ -21,6 +21,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { BridgeConfigError, killAgents, loadConfig, runChain, type BridgeConfig } from "./run.ts";
 import { runAsk, type AskResult } from "./ask.ts";
+import { runTeach, type TeachResult } from "./teach.ts";
+import { parseTurn, renderTurn, TurnError, type Turn } from "./teach-prompt.ts";
 import { AuthorInputError, entries, removeWorkFolders, runAuthor, type AuthorResult, type CourseFile } from "./author.ts";
 import { keychainStore } from "../host/keychain.ts";
 import { accountFrom, resolveSecret } from "../host/secrets.ts";
@@ -63,6 +65,9 @@ function prose(l: Record<string, any>): string {
     case "bridge.ask.start": return `question ${l.id} started`;
     case "bridge.ask.attempt": return `question ${l.id}: ${l.agent} ${l.status} in ${l.ms} ms, ${l.deltas} deltas${l.error === null ? "" : ` (${l.error})`}`;
     case "bridge.ask.end": return `question ${l.id} ${l.status}${l.agent === null ? "" : ` (${l.agent})`}${l.usage === null ? "" : `, ${l.usage.input_tokens ?? "?"} tokens in, ${l.usage.output_tokens ?? "?"} out`}`;
+    case "bridge.teach.start": return `teacher turn ${l.id} started`;
+    case "bridge.teach.attempt": return `teacher turn ${l.id}: ${l.agent} ${l.status} in ${l.ms} ms, ${l.deltas} deltas, ${l.tools} tool calls (${l.writes} writes)${l.omitted === null ? "" : `, ${l.omitted} earlier turns left out`}${l.error === null ? "" : ` (${l.error})`}`;
+    case "bridge.teach.end": return `teacher turn ${l.id} ${l.status}${l.agent === null ? "" : ` (${l.agent})`}, ${l.tools} tool calls${l.omitted === null ? "" : `, ${l.omitted} earlier turns left out`}${l.usage === null ? "" : `, ${l.usage.input_tokens ?? "?"} tokens in, ${l.usage.output_tokens ?? "?"} out`}`;
     case "bridge.author.start": return `draft ${l.id} started: ${l.files} course files, ${l.guide_files} guide files`;
     case "bridge.author.attempt": return `draft ${l.id}: ${l.agent} ${l.status} in ${l.ms} ms, ${l.steps} steps${l.error === null ? "" : ` (${l.error})`}`;
     case "bridge.author.end": return `draft ${l.id} ${l.status}${l.agent === null ? "" : ` (${l.agent})`}${l.files === null ? "" : `, ${l.files} files, ${l.bytes} bytes`}${l.refusal === null ? "" : `, refused: ${l.refusal}`}`;
@@ -257,6 +262,7 @@ const authorised = (req: Request) => {
 
 // One chain at a time: agents are heavy, and a single learner never needs two at once. Questions
 // have a queue of their own (RFC 6 §5.4), so a question never waits behind a three-minute grading.
+// Teacher turns share the questions' queue (RFC 11 Table 5.1): one interactive job at a time.
 const queue = () => {
   let tail: Promise<unknown> = Promise.resolve();
   return <T>(work: () => Promise<T>): Promise<T> => {
@@ -325,6 +331,104 @@ async function askRoute(req: Request, server: Server<unknown>): Promise<Response
           log("error", { message: messageOf(e) });
           finish({ status: "failed", agent: null, error: "the bridge failed on this question; its log has the reason", attempts: [] });
         });
+    },
+    cancel() {
+      caller.abort();
+    },
+  });
+  return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
+}
+
+// A conversation key as the server mints it, 32 random bytes in base64url (RFC 11 Table 5.5), with
+// room to change: only characters that are safe in a header, an environment variable and a file.
+const KEY = /^[A-Za-z0-9_-]{32,256}$/;
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/** The tools' address if it is an http(s) URL on this host's loopback with no credentials, else null. */
+function loopbackUrl(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 2048) return null;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    return null;
+  }
+  if ((u.protocol !== "http:" && u.protocol !== "https:") || !LOOPBACK.has(u.hostname) || u.username !== "" || u.password !== "") return null;
+  return u.href;
+}
+
+/**
+ * POST /teach (RFC 11 Table 5.1 and §5.5): `{ turn, key, tools_url, deadline_ms }` in; NDJSON out,
+ * a `delta` line for each piece of the reply as the agent writes it and a `tool` line for each tool
+ * it uses (name, status and the call's number in the turn; never its arguments or result), then one
+ * `end` line with the status, the agent, its token counts, how many earlier turns its prompt left
+ * out and every attempt. Its agents are the `teach` list, in the ask queue. The key is never logged,
+ * never in argv and never in the prompt: a turn holding it is refused.
+ */
+async function teachRoute(req: Request, server: Server<unknown>): Promise<Response> {
+  if (req.method !== "POST") return json({ status: "method not allowed" }, 405);
+  if (!isJsonRequest(req)) return json({ status: "expected application/json" }, 415);
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return json({ status: "invalid", error: "body is not JSON" }, 400);
+  }
+  const b = isObject(body) ? body : {};
+  let turn: Turn;
+  try {
+    turn = parseTurn(b.turn);
+  } catch (e) {
+    if (e instanceof TurnError) return json({ status: "invalid", error: e.message }, 400);
+    throw e;
+  }
+  const key = b.key;
+  if (typeof key !== "string" || !KEY.test(key)) return json({ status: "invalid", error: "key must be the conversation key: 32 to 256 characters of A-Z, a-z, 0-9, - and _" }, 400);
+  const toolsUrl = loopbackUrl(b.tools_url);
+  if (toolsUrl === null) return json({ status: "invalid", error: "tools_url must be an http or https address on this host's loopback (127.0.0.1, localhost or [::1]) with no user or password" }, 400);
+  const { deadline_ms } = b;
+  if (deadline_ms !== undefined && (typeof deadline_ms !== "number" || !Number.isInteger(deadline_ms) || deadline_ms <= 0)) return json({ status: "invalid", error: "deadline_ms must be a positive integer" }, 400);
+  if (renderTurn(turn, 0).includes(key)) return json({ status: "invalid", error: "the turn holds the conversation key, which never goes into a prompt" }, 400);
+
+  let failure: string | null = null;
+  let c: BridgeConfig | null = null;
+  try {
+    c = config();
+  } catch (e) {
+    failure = messageOf(e);
+  }
+  if (failure === null && (c === null || c.teach === null)) failure = `the bridge has no teach agents configured yet; declare a "teach" list in ${configPath}`;
+  server.timeout(req, 0);
+  const id = crypto.randomUUID();
+  const caller = new AbortController();
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(out) {
+      const send = (line: Record<string, unknown>) => {
+        try { out.enqueue(encoder.encode(JSON.stringify(line) + "\n")); } catch {} // the caller has gone
+      };
+      const finish = (r: TeachResult) => {
+        const attempts = r.attempts.map((a) => ({ agent: a.agent, status: a.status, ms: a.ms, exit_code: a.exitCode, error: a.error, deltas: a.deltas, tools: a.tools, writes: a.writes, omitted: a.omitted }));
+        for (const a of attempts) log("teach.attempt", { id, ...a });
+        const deltas = r.attempts.reduce((n, a) => n + a.deltas, 0);
+        const tools = r.attempts.reduce((n, a) => n + a.tools, 0);
+        const usage = r.status === "succeeded" ? r.usage : null;
+        log("teach.end", { id, status: r.status, agent: r.agent, deltas, tools, omitted: r.omitted, usage });
+        send({ type: "end", status: r.status, agent: r.agent, usage, omitted: r.omitted, error: r.status === "failed" ? r.error : null, attempts });
+        try { out.close(); } catch {}
+      };
+      log("teach.start", { id });
+      if (failure !== null) return finish({ status: "failed", agent: null, omitted: null, error: failure, attempts: [] });
+      const teach = c!.teach!;
+      askSerially(() => runTeach(teach, { turn, key, toolsUrl, deadlineMs: deadline_ms, signal: caller.signal }, {
+        delta: (text) => send({ type: "delta", text }),
+        tool: (t) => send({ type: "tool", name: t.name, status: t.status, call: t.call }),
+      })).then(finish, (e: unknown) => {
+        // An error's message could name the run folder; log its kind alone.
+        const code = (e as NodeJS.ErrnoException | null)?.code;
+        log("error", { message: `a teacher turn failed: ${e instanceof Error ? e.name : typeof e}${typeof code === "string" ? ` (${code})` : ""}` });
+        finish({ status: "failed", agent: null, omitted: null, error: "the bridge failed on this turn; its log has the reason", attempts: [] });
+      });
     },
     cancel() {
       caller.abort();
@@ -492,6 +596,7 @@ const server = listen({
     if (!authorised(req)) return json({ status: "unauthorised" }, 401);
     if (pathname === "/ask") return askRoute(req, server);
     if (pathname === "/author") return authorRoute(req, server);
+    if (pathname === "/teach") return teachRoute(req, server);
     if (req.method === "GET" && pathname === "/health") {
       try {
         const c = config();

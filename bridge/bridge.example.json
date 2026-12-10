@@ -26,5 +26,24 @@
         "output": "text"
       }
     ]
+  },
+  "teach": {
+    "timeout_seconds": 180,
+    "agents": [
+      {
+        "name": "claude",
+        "command": "claude --model claude-sonnet-5-5 --no-session-persistence --output-format stream-json --include-partial-messages --verbose -p {prompt}",
+        "output": "claude-stream-json",
+        "tools": "mcp",
+        "max_prompt_chars": 200000
+      },
+      {
+        "name": "codex",
+        "command": "codex exec --skip-git-repo-check --ephemeral --sandbox read-only -o {output_file}",
+        "output": "text",
+        "tools": "none",
+        "max_prompt_chars": 200000
+      }
+    ]
   }
 }
