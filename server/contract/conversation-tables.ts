@@ -160,4 +160,52 @@ export function conversationTables(name: string, open: () => Promise<RecordTable
     expect(await call(MASTERY)).toEqual([{ explain_more: "stored" }]);
     expect((await db.record.lessonConversations("c", "l1")).map((c) => c.kind)).toEqual(["explain", "explain"]);
   });
+
+  // Baker Street round 1 of flyingrobots/school#454, F-1: the read shows each turn's time as an ISO
+  // instant, which has a four-digit year after Christ. school.iso makes NULL of an infinite time and
+  // a five-digit year of one after 9999, which the read refuses, and shows a time before Christ as a
+  // year after, so a call that stored one would break or misdate its lesson's conversations for good.
+  test(`${name}: conversations: school_app's direct ask, explain_more and record_reply calls with a time the read cannot show are refused, and the lesson still reads`, async () => {
+    const db = await open();
+    await populateExplain(db.record);
+    const app = db.as("school_app");
+    const [e] = await db.as("school_owner").query<{ id: string }>("SELECT encounter_id::text AS id FROM school.questions", []);
+    const askAt = (t: string, question = crypto.randomUUID()) => app.query(
+      "SELECT * FROM school.ask($1, $2, $3, 'p1', 'the metal vibrates', 'Why?', $4)", [crypto.randomUUID(), question, e!.id, t]);
+    const explainAt = (t: string) => app.query("SELECT * FROM school.explain_more($1, $2, $3, 'p1', 'first', $4, $5)",
+      [crypto.randomUUID(), crypto.randomUUID(), e!.id, MASTERY, t]);
+    const question = crypto.randomUUID();
+    expect(await askAt(at, question)).toEqual([{ ask: "stored" }]);
+    const replyAt = (t: string) => app.query("SELECT * FROM school.record_reply($1, 'succeeded', 'Because.', '[]', 'a', NULL, NULL, NULL, $2)",
+      [question, t]);
+    for (const bad of ["infinity", "-infinity", "10000-01-01T00:00:00.000Z", "0001-12-31 23:59:59+00 BC"]) {
+      await expect(askAt(bad), `ask at ${bad}`).rejects.toThrow("conversations_at");
+      await expect(explainAt(bad), `explain_more at ${bad}`).rejects.toThrow("conversations_at");
+      await expect(replyAt(bad), `record_reply at ${bad}`).rejects.toThrow("replies_at");
+    }
+    expect(await counts(db.as("school_owner"))).toEqual({ conversations: 2, questions: 2, replies: 1 });
+    expect(await explainAt("0001-01-01T00:00:00.000Z")).toEqual([{ explain_more: "stored" }]);
+    expect(await replyAt("9999-12-31T23:59:59.999Z")).toEqual([{ record_reply: "stored" }]);
+    const read = await db.record.lessonConversations("c", "l1");
+    expect(read.map((c) => c.at)).toContain("0001-01-01T00:00:00.000Z");
+  });
+
+  test(`${name}: conversations: a turn's time is one the read can show, even for the owner`, async () => {
+    const db = await open();
+    await populate(db.record);
+    const owner = db.as("school_owner");
+    const [row] = await owner.query<{ conversation_id: string; encounter_id: string }>(
+      "SELECT conversation_id::text, encounter_id::text FROM school.questions", []);
+    const question = async (t: string) => {
+      const [x] = await owner.query<{ seq: string }>(
+        "INSERT INTO school.exposures (exposure_id, encounter_id, block_id, kind, at) VALUES ($1, $2, NULL, 'ai-help', $3) RETURNING seq::text",
+        [crypto.randomUUID(), row!.encounter_id, at]);
+      return owner.query("INSERT INTO school.questions (question_id, conversation_id, encounter_id, text, exposure_seq, at) VALUES ($1, $2, $3, 'Why?', $4, $5)",
+        [crypto.randomUUID(), row!.conversation_id, row!.encounter_id, x!.seq, t]);
+    };
+    for (const bad of ["infinity", "-infinity", "10000-01-01T00:00:00.000Z", "0001-12-31 23:59:59+00 BC"]) {
+      await expect(question(bad), bad).rejects.toThrow("questions_at");
+    }
+    expect(await counts(owner)).toEqual({ conversations: 1, questions: 1, replies: 1 });
+  });
 }
