@@ -162,9 +162,10 @@ export function conversationTables(name: string, open: () => Promise<RecordTable
   });
 
   // Baker Street round 1 of flyingrobots/school#454, F-1: the read shows each turn's time as an ISO
-  // instant, which has a four-digit year after Christ. school.iso makes NULL of an infinite time and
-  // a five-digit year of one after 9999, which the read refuses, and shows a time before Christ as a
-  // year after, so a call that stored one would break or misdate its lesson's conversations for good.
+  // instant, with a four-digit year from 1 to 9999. school.iso makes NULL of an infinite time and five
+  // digits of a year after 9999, which the read refuses, and drops the era of a year before 1 (Postgres's
+  // BC), showing it as year 1 or later, so a call that stored one would break or misdate its lesson's
+  // conversations for good.
   test(`${name}: conversations: school_app's direct ask, explain_more and record_reply calls with a time the read cannot show are refused, and the lesson still reads`, async () => {
     const db = await open();
     await populateExplain(db.record);

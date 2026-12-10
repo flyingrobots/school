@@ -327,7 +327,7 @@ connection, in the record's database. The server refuses to start if any of thes
 | 4 | Owns no schema (schema `school` included), relation, function, type or database | the owner's login, objects it created |
 | 5 | Outside `pg_catalog` and `information_schema`: no privilege on any table, view, materialized view or foreign table (`SELECT` to `MAINTAIN`), no `USAGE`, `SELECT` or `UPDATE` on any sequence, no column privilege | table, column, sequence and `MAINTAIN` grants |
 | 6 | In `pg_catalog` and `information_schema`: no write privilege on any relation (except `UPDATE` on `pg_settings`, which Postgres grants `PUBLIC` and which is `SET`), and no `SELECT` on the relations Postgres withholds from an ordinary role (`RESTRICTED_RELATIONS`: `pg_authid`, `pg_statistic`, `pg_shadow` and 20 more) | catalog grants to it or to `PUBLIC` |
-| 7 | It may execute no function outside `pg_catalog` and `information_schema` but the 37 in `GRANTED_FUNCTIONS` (the migrations' grants), and none of the 55 built-ins Postgres withholds from an ordinary role (`RESTRICTED_FUNCTIONS`: `lo_import`, `lo_export`, `pg_read_file`, `pg_ls_dir`, `pg_reload_conf` and the rest), whether granted to it or to `PUBLIC` | function grants, helpers in `school`, functions in `public` |
+| 7 | It may execute no function outside `pg_catalog` and `information_schema` but the 38 in `GRANTED_FUNCTIONS` (the migrations' grants), and none of the 55 built-ins Postgres withholds from an ordinary role (`RESTRICTED_FUNCTIONS`: `lo_import`, `lo_export`, `pg_read_file`, `pg_ls_dir`, `pg_reload_conf` and the rest), whether granted to it or to `PUBLIC` | function grants, helpers in `school`, functions in `public` |
 | 8 | No privilege granted to it by name on any relation, column, function (but the granted ones), schema (but `USAGE` on `school`), database, type, language, large object, foreign-data wrapper, foreign server or tablespace; no parameter privilege (`pg_parameter_acl`) granted to it or to `PUBLIC` | direct grants, `GRANT SET ON PARAMETER` |
 | 9 | No default privileges (`pg_default_acl`) granting to it or to `PUBLIC`, and none set by it | future grants |
 | 10 | No `CREATE` on any schema; no `CREATE` or `TEMPORARY` on the record's database | creating objects there |
@@ -351,7 +351,7 @@ What the check cannot detect:
 
 What `school_app` can still do, with the shipped grants, including:
 
-- call the 18 granted functions;
+- call the 38 granted functions;
 - run every built-in function and read every catalog that Postgres lets any role use;
 - create, read, write and delete large objects it owns (`lo_create`, `lo_put`), in any database it
   can connect to: Postgres has no privilege that withholds them;
@@ -508,8 +508,14 @@ with its `text` and no `pitch` or `mastery`, or an Explain more request, with no
 it was written for (`deeper`, `first`, `refresh` or `onward`, RFC 8 Table 4.2) and `mastery`, a
 JSON object holding the rollups of the block's scope, its lesson and its course and the `evidence`
 seqs the scope's mastery cites (`questions_request`, `questions_pitch`, `questions_mastery`).
-`questions_mastery` holds `mastery` to the shape the port reads (`ExplainMastery`), so no row the
-table takes can stop its lesson's conversations from being read. A
+`questions_mastery` holds `mastery` to the shape the port reads (`ExplainMastery`), and
+`conversations_at`, `questions_at` and `replies_at` hold each row's time from year 1 to year 9999
+UTC, which `school.iso` shows as an ISO instant the port reads: it makes NULL of an infinite time,
+five digits of a later year, and drops the era of a year before 1 (BC), showing it as a later one. No mastery or time a
+table takes can stop its lesson's conversations from being read. Other rows still can:
+`replies.sources` and `replies.usage` take shapes the read cannot parse (flyingrobots/school#456),
+and only `explain_more` and `ask` keep a request the first turn of an `explain` conversation, so the
+owner's direct `INSERT` of a request into an `ask` conversation is not refused. A
 reply to a request is stored under the request's id as a reply to a question is.
 
 `school.explain_more(conversation_id, request_id, encounter_id, block_id, pitch, mastery, at)` is the
@@ -524,7 +530,9 @@ evidence, as a decision note's must be. A request only opens a conversation; a l
 `explain` conversation is a question, through `school.ask`, which 0018 replaces only to name the
 kind `ask` of the conversations it opens. `explain_more` takes `ask`'s advisory locks in `ask`'s
 order, so it too refuses to run under anything but READ COMMITTED. The port checks before the call
-that the pitch is the one the scope's counts choose. Nothing calls `explainMore` yet; the route
+that the pitch is the one the scope's counts choose, and throws, answering no status, when it is
+not or the request is otherwise malformed; a direct call with a pitch, mastery or time the tables
+refuse raises too, storing nothing. Nothing calls `explainMore` yet; the route
 that will is RFC 8 step 3 (flyingrobots/school#250).
 
 **Figure 3. The learning record's tables**
