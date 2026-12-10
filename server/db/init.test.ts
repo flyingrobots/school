@@ -415,7 +415,7 @@ describe("functions", () => {
     expect(stored).toEqual({ answers: big.map(String), explanations: big.map(String) });
     const types = (await db.query<{ col: string; type: string }>(`SELECT table_name || '.' || column_name AS col, data_type AS type
       FROM information_schema.columns WHERE table_schema = 'school' AND column_name = 'ms' ORDER BY 1`)).rows;
-    expect(types).toEqual([{ col: "answers.ms", type: "bigint" }, { col: "explanations.ms", type: "bigint" }]);
+    expect(types).toEqual([{ col: "answers.ms", type: "bigint" }, { col: "explanations.ms", type: "bigint" }, { col: "teacher_tool_calls.ms", type: "bigint" }]);
   }, SLOW);
 
   test("a reused submission id with a NULL encounter, block or choice is a conflict, as on SQLite", async () => {

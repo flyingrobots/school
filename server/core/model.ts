@@ -650,7 +650,7 @@ const toolCallFields = {
   result: JsonObject,
   /** The agent that made the call, as the bridge names it, when known. */
   agent: z.string().min(1).nullable(),
-  ms: z.int().min(0).max(2_147_483_647),
+  ms,
 };
 
 /**

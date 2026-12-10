@@ -124,6 +124,7 @@ type Login = {
  */
 export const GRANTED_FUNCTIONS: readonly string[] = [
   "school.ask(uuid,uuid,uuid,text,text,text,timestamp with time zone)",
+  "school.ask_teacher(uuid,uuid,uuid,text,text,text,timestamp with time zone)",
   "school.choice_decision_notes(text,text,text)",
   "school.choose_course_trust(uuid,boolean,timestamp with time zone)",
   "school.choose_time_zone(text,timestamp with time zone)",
@@ -153,6 +154,7 @@ export const GRANTED_FUNCTIONS: readonly string[] = [
   "school.record_grading(uuid,text,text,text,text,text,jsonb,text,jsonb,text,timestamp with time zone)",
   "school.record_lesson_help(uuid,uuid,text,timestamp with time zone)",
   "school.record_reply(uuid,text,text,jsonb,text,text,jsonb,text,timestamp with time zone)",
+  "school.record_tool_call(uuid,uuid,integer,text,jsonb,text,jsonb,text,bigint,timestamp with time zone)",
   "school.record_view(text,text,timestamp with time zone)",
   "school.remove_installed_course(text,timestamp with time zone)",
   "school.request_authoring(uuid,text,uuid,text,text,text,timestamp with time zone)",
@@ -160,6 +162,8 @@ export const GRANTED_FUNCTIONS: readonly string[] = [
   "school.study_days(timestamp with time zone,timestamp with time zone,text)",
   "school.submission_aid(uuid)",
   "school.submit(uuid,uuid,text,text,bigint,timestamp with time zone)",
+  "school.teacher_conversations(text,text)",
+  "school.teacher_key_event(uuid,text,text,timestamp with time zone)",
   "school.time_zone()",
 ];
 

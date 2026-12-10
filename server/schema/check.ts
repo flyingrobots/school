@@ -61,4 +61,14 @@ export type Checks = [
   Assert<Equal<W.ExplainMastery, z.infer<typeof M.ExplainMastery>>>,
   Assert<Equal<W.ExplainRequest, z.infer<typeof M.ExplainRequest>>>,
   Assert<Equal<W.ExplainResult, z.infer<typeof M.ExplainResult>>>,
+  Assert<Equal<W.TeacherTurn, z.infer<typeof M.TeacherTurn>>>,
+  Assert<Equal<W.TeacherTurnResult, z.infer<typeof M.TeacherTurnResult>>>,
+  Assert<Equal<W.TeacherTool, z.infer<typeof M.TeacherTool>>>,
+  Assert<Equal<W.ToolCallStatus, z.infer<typeof M.ToolCallStatus>>>,
+  // A call's arguments and result, JSON objects, have no GraphQL form (school.graphql), so the rest is compared.
+  Assert<Equal<W.ToolCallRecord, Omit<z.infer<typeof M.ToolCallRecord>, "arguments" | "result">>>,
+  Assert<Equal<W.ToolCallResult, z.infer<typeof M.ToolCallResult>>>,
+  Assert<Equal<W.KeyEvent, z.infer<typeof M.KeyEvent>>>,
+  Assert<Equal<W.TeacherKeyEvent, z.infer<typeof M.TeacherKeyEvent>>>,
+  Assert<Equal<W.TeacherKeyResult, z.infer<typeof M.TeacherKeyResult>>>,
 ];

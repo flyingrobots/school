@@ -57,7 +57,7 @@ test("0019 adds ask_teacher, record_tool_call, teacher_key_event and teacher_con
   expect(await signatures(db, "ask_teacher")).toEqual([
     "p_conversation uuid, p_question uuid, p_encounter uuid, p_passage text, p_key_sha256 text, p_text text, p_at timestamp with time zone"]);
   expect(await signatures(db, "record_tool_call")).toEqual([
-    "p_call uuid, p_question uuid, p_ordinal integer, p_tool text, p_arguments jsonb, p_status text, p_result jsonb, p_agent text, p_ms integer, p_at timestamp with time zone"]);
+    "p_call uuid, p_question uuid, p_ordinal integer, p_tool text, p_arguments jsonb, p_status text, p_result jsonb, p_agent text, p_ms bigint, p_at timestamp with time zone"]);
   expect(await signatures(db, "teacher_key_event")).toEqual(["p_conversation uuid, p_key_sha256 text, p_event text, p_at timestamp with time zone"]);
   expect(await signatures(db, "teacher_conversations")).toEqual(["p_course text, p_lesson text"]);
   expect(await signatures(db, "ask")).toEqual([

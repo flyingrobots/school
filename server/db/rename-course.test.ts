@@ -107,7 +107,7 @@ describe("renameCourse", () => {
       expect(strip(after.all[t]!)).toEqual(strip(before.all[t]!));
     }
     for (const t of ["snapshots", "answers", "explanations", "gradings", "exposures", "questions", "replies"]) expect(after.all[t]).toEqual(before.all[t]);
-    expect(triggers.length).toBe(36); // two per record table: append-only, and no truncate
+    expect(triggers.length).toBe(40); // two per record table: append-only, and no truncate
     expect(await enabled(db)).toEqual(triggers);
   }, SLOW);
 
