@@ -24,6 +24,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { chromium, type Browser, type Page } from "playwright-core"
+import { chromeOptions } from "./chrome.ts"
 
 import {
   startSchool,
@@ -154,11 +155,12 @@ beforeAll(
     )
     writeFileSync(join(root, "guest", "reference", "probe.html"), PROBE)
     await start()
-    browser = await chromium.launch({
-      channel: "chrome",
-      // The hosts-file entry, inside Chrome only. A missing Chrome fails here, loudly; it is never a skip.
-      args: [`--host-resolver-rules=MAP ${NAME} 127.0.0.1`],
-    })
+    browser = await chromium.launch(
+      chromeOptions(process.env, {
+        // The hosts-file entry, inside Chrome only. A missing Chrome fails here, loudly; it is never a skip.
+        args: [`--host-resolver-rules=MAP ${NAME} 127.0.0.1`],
+      })
+    )
   },
   timeout(1) + 20_000
 )

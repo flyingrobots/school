@@ -1,0 +1,22 @@
+#!/bin/sh
+# Runs School's tests in the devcontainer, never on the host (flyingrobots/school#494). Needs
+# Docker with compose, and git, on the host.
+#
+# Usage:
+#   ./test                 what CI runs: every typecheck, web's lint and format check, `bun test`
+#                          with Bun.SQL against the test Postgres, then the Postgres gate
+#   ./test <command...>    that command in the dev container, for example
+#                          ./test bun test server/ask.test.ts
+#
+# Effects: writes .devcontainer/.env (gitignored) and /tmp/school-test-<id>/ (through
+# .devcontainer/init.sh), builds the dev image if it changed, starts this checkout's test Postgres
+# (data in memory) and leaves it running for the next run; `docker compose -f
+# .devcontainer/compose.yaml down` stops it. Exit: the command's status.
+set -eu
+
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+"$here/.devcontainer/init.sh" "$here"
+if [ "$#" -eq 0 ]; then
+  set -- .devcontainer/ci.sh
+fi
+exec docker compose -f "$here/.devcontainer/compose.yaml" run --rm --build dev "$@"

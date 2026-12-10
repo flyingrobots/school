@@ -2,8 +2,7 @@
 // contract, the migrate job on one reserved connection, and requests as school_app on a pool.
 //
 // It needs SCHOOL_TEST_POSTGRES_URL, a superuser URL to a scratch server (CI starts one; locally,
-// `docker run -e POSTGRES_PASSWORD=pw -p 127.0.0.1:5432:5432 postgres:18.7` and
-// postgres://postgres:pw@127.0.0.1:5432/postgres). Each test gets its own database, copied from
+// the devcontainer's test Postgres: `./test`, docs/working-notes.md). Each test gets its own database, copied from
 // one migrated template, and every database it makes is dropped at the end
 // (server/testing/postgres.ts).
 import { describe, expect, test } from "bun:test";

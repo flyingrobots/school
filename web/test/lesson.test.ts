@@ -43,6 +43,7 @@ import {
   type BrowserContext,
   type Page,
 } from "playwright-core"
+import { chromeOptions } from "./chrome.ts"
 import { createServer, type ViteDevServer } from "vite"
 
 import { loadLibrary } from "../../server/blocks.ts"
@@ -191,7 +192,7 @@ beforeAll(
     await vite.listen()
     base = vite.resolvedUrls!.local[0]!.replace(/\/$/, "")
     // A missing Chrome fails here, loudly; it is never a skip.
-    browser = await chromium.launch({ channel: "chrome" })
+    browser = await chromium.launch(chromeOptions(process.env))
     await warm(browser, base)
   },
   timeout(1) + 40_000
@@ -1741,8 +1742,13 @@ describe("the outbox (flyingrobots/school#28)", () => {
     b.setDefaultTimeout(5_000)
     await open(main, lessonPath("ob-order"), "Orbits", b)
     await network(a.context(), false)
+    // Each tab is brought to the front before it is used: Chromium throttles animation frames in a
+    // background tab, so a quiz there can stay mid-animation under the fixed header and refuse the
+    // click (flyingrobots/school#494, seen in the devcontainer's Chromium under load).
+    await a.bringToFront()
     await quiz(a, "closest").locator("[data-choice=venus]").click()
     await until(a, "quiz", "closest", "queued")
+    await b.bringToFront()
     await quiz(b, "closest").locator("[data-choice=mercury]").click()
     await until(b, "quiz", "closest", "queued")
     await b.close()

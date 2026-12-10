@@ -18,6 +18,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { chromium, type Browser, type Page } from "playwright-core"
+import { chromeOptions } from "./chrome.ts"
 import { createServer, type ViteDevServer } from "vite"
 
 import { fileResponse } from "../../bridge/speech.ts"
@@ -124,7 +125,7 @@ beforeAll(
     })
     await vite.listen()
     base = vite.resolvedUrls!.local[0]!.replace(/\/$/, "")
-    browser = await chromium.launch({ channel: "chrome" })
+    browser = await chromium.launch(chromeOptions(process.env))
     await warm(browser, base)
   },
   timeout(1) + 40_000

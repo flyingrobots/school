@@ -6,6 +6,7 @@
 // request with School's reply.
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { chromium, type Browser } from "playwright-core"
+import { chromeOptions } from "./chrome.ts"
 
 import { close } from "./routes.ts"
 
@@ -18,7 +19,7 @@ beforeAll(async () => {
     hostname: "127.0.0.1",
     fetch: () => Response.json({ from: "school" }),
   })
-  browser = await chromium.launch({ channel: "chrome" })
+  browser = await chromium.launch(chromeOptions(process.env))
 })
 
 afterAll(async () => {
