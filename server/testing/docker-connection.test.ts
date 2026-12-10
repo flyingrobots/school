@@ -2,7 +2,7 @@
 // Oracle: the backup tests' former rule (CI on Linux shares the host's network; a Mac reaches the host
 // as host.docker.internal) and the issue's section 2b (the devcontainer names its compose network).
 import { expect, test } from "bun:test";
-import { dockerConnection } from "./docker-connection.ts";
+import { dockerConnection, dockerScratchRoot } from "./docker-connection.ts";
 
 const settings = { PGPORT: "5432", PGUSER: "postgres", PGPASSWORD: "p@ss", PGDATABASE: "d1" };
 
@@ -29,4 +29,13 @@ test("a URL with no port reaches 5432", () => {
 
 test("an empty network name is refused, not read as none", () => {
   expect(() => dockerConnection("postgres://postgres:p%40ss@postgres:5432/postgres", "d1", "linux", "")).toThrow("SCHOOL_TEST_DOCKER_NETWORK");
+});
+
+test("a directory a container mounts is made under SCHOOL_TEST_DOCKER_TMPDIR when it is set, else the fallback", () => {
+  expect(dockerScratchRoot({ SCHOOL_TEST_DOCKER_TMPDIR: "/private/tmp/school-test-1" }, "/tmp")).toBe("/private/tmp/school-test-1");
+  expect(dockerScratchRoot({}, "/tmp")).toBe("/tmp");
+});
+
+test("an empty SCHOOL_TEST_DOCKER_TMPDIR is refused, not read as unset", () => {
+  expect(() => dockerScratchRoot({ SCHOOL_TEST_DOCKER_TMPDIR: "" }, "/tmp")).toThrow("SCHOOL_TEST_DOCKER_TMPDIR");
 });

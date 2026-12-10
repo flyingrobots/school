@@ -27,3 +27,12 @@ export function dockerConnection(url: string, database: string, platform: string
   };
 }
 
+/**
+ * Where a test makes a directory that a container it starts will mount: SCHOOL_TEST_DOCKER_TMPDIR,
+ * a path the Docker daemon sees as the test does (the devcontainer's), else `fallback` (the
+ * process's own temporary directory, which CI's and a Mac's daemon see). `env` is passed in.
+ */
+export function dockerScratchRoot(env: Record<string, string | undefined>, fallback: string): string {
+  void env; void fallback;
+  throw new Error("not implemented: dockerScratchRoot (flyingrobots/school#494)");
+}

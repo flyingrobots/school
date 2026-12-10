@@ -62,14 +62,17 @@ test("dev keeps each package folder in a named volume, so the host's installs ar
   for (const v of named) expect(declared).toContain(v.source);
 });
 
-test("dev names the seams the tests read: Chromium, the compose network, a daemon-visible TMPDIR and UTC", () => {
+test("dev names the seams the tests read: Chromium, the compose network, a daemon-visible scratch directory and UTC", () => {
   const d = dev().dev!;
   const env = d.environment!;
   expect(env.SCHOOL_TEST_CHROME).toBe("/usr/bin/chromium");
   expect(env.SCHOOL_TEST_DOCKER_NETWORK).toBe("${COMPOSE_PROJECT_NAME}_default");
-  // Outside the checkout (School refuses a course store inside the framework), short (Chromium's
-  // socket path has a limit), and at the host's own path (a sibling docker run mounts it).
-  expect(env.TMPDIR).toBe("${SCHOOL_TMP}");
+  // TMPDIR is the container's own /tmp: a bind mount on a Mac ignores file modes, and a test that
+  // makes a file unreadable must find it so. Only a directory a sibling docker run mounts goes in
+  // SCHOOL_TEST_DOCKER_TMPDIR: outside the checkout (School refuses a course store inside the
+  // framework) and at the host's own path.
+  expect(env.TMPDIR).toBeUndefined();
+  expect(env.SCHOOL_TEST_DOCKER_TMPDIR).toBe("${SCHOOL_TMP}");
   expect(d.volumes).toContainEqual({ type: "bind", source: "${SCHOOL_TMP}", target: "${SCHOOL_TMP}" });
   expect(env.TZ).toBe("UTC");
 });
