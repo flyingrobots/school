@@ -7,19 +7,21 @@
 # web/) into its named volume from its lockfile, as CI does, unless the volume already holds an
 # install of that exact lockfile; then it runs the command.
 #
-# Tools: setpriv, chown, stat, env, bun, npm, sha256sum. Environment: SCHOOL_WORKSPACE (required), the
-# checkout's path. Effects: as root, changes the owner of <folder>/node_modules (the volumes' roots
+# Tools: setpriv, chown, stat, env, bun, npm, sha256sum.
+# Environment: SCHOOL_WORKSPACE (required), the checkout's path. Effects: as root, changes the owner of <folder>/node_modules (the volumes' roots
 # only); as node, writes <folder>/node_modules and its stamp .school-lockfile-sha256. Exit: the
 # command's status, or the failed step's.
 
 readonly FOLDERS=(server host web)
 
-# as_node ARGS... : runs this script again as `node`, with the socket's group when there is one.
+# as_node WORKSPACE ARGS... : runs this script again as `node`, with the socket's group when
+# there is one, after giving `node` WORKSPACE's package volumes.
 as_node() {
-  local socket=/var/run/docker.sock group folder
+  local ws=$1 socket=/var/run/docker.sock group folder
+  shift
   local -a groups=(--clear-groups)
   for folder in "${FOLDERS[@]}"; do
-    chown node:node -- "$SCHOOL_WORKSPACE/$folder/node_modules"
+    chown node:node -- "$ws/$folder/node_modules"
   done
   if [[ -S $socket ]]; then
     group=$(stat -c %g -- "$socket")
@@ -59,7 +61,7 @@ main() {
   unset CDPATH GLOBIGNORE
   : "${SCHOOL_WORKSPACE:?SCHOOL_WORKSPACE required: run .devcontainer/init.sh first}"
   if ((EUID == 0)); then
-    as_node "$@"
+    as_node "$SCHOOL_WORKSPACE" "$@"
   fi
   install_folder "$SCHOOL_WORKSPACE/server" bun.lock bun install --frozen-lockfile
   install_folder "$SCHOOL_WORKSPACE/host" bun.lock bun install --frozen-lockfile

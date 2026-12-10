@@ -4,7 +4,8 @@
 # writes .devcontainer/.env: this checkout's path (SCHOOL_WORKSPACE), its git directory
 # (SCHOOL_GIT_COMMON), its scratch directory (SCHOOL_TMP) and a project name of its own
 # (COMPOSE_PROJECT_NAME), so two checkouts never share containers, networks, scratch or package
-# volumes. The tests run as the image's `node` user (uid 1000), not root (.devcontainer/entrypoint.sh).
+# volumes. The tests run as the image's `node` user (uid 1000), not root
+# (.devcontainer/entrypoint.sh).
 # server/devcontainer.test.ts holds this file to CI.
 name: ${COMPOSE_PROJECT_NAME:?run .devcontainer/init.sh first}
 services:

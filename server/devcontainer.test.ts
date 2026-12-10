@@ -67,6 +67,8 @@ test("dev names the seams the tests read: Chromium, the compose network, a daemo
   const env = d.environment!;
   expect(env.SCHOOL_TEST_CHROME).toBe("/usr/bin/chromium");
   expect(env.SCHOOL_TEST_DOCKER_NETWORK).toBe("${COMPOSE_PROJECT_NAME}_default");
+  const networks = (Bun.YAML.parse(read(".devcontainer/compose.yaml")) as { networks?: { default?: { name?: string } } }).networks;
+  expect(networks?.default?.name).toBe(env.SCHOOL_TEST_DOCKER_NETWORK);
   // TMPDIR is the container's own /tmp: a bind mount on a Mac ignores file modes, and a test that
   // makes a file unreadable must find it so. Only a directory a sibling docker run mounts goes in
   // SCHOOL_TEST_DOCKER_TMPDIR: outside the checkout (School refuses a course store inside the
@@ -81,7 +83,7 @@ test("devcontainer.json opens dev from that compose file, at the host's own path
   const json = JSON.parse(read(".devcontainer/devcontainer.json")) as Record<string, unknown>;
   expect(json).toMatchObject({
     dockerComposeFile: "compose.yaml", service: "dev", workspaceFolder: "${localWorkspaceFolder}",
-    initializeCommand: ".devcontainer/init.sh ${localWorkspaceFolder}",
+    initializeCommand: '.devcontainer/init.sh "${localWorkspaceFolder}"',
   });
 });
 
