@@ -149,7 +149,7 @@ name it started with. From `server/`:
 3. Rename: `../school compose run --rm migrate bun migrate.ts --rename-course course=aion`. It
    prints `start`, `renamed` with the rows moved per table, `renamed_installs` with the install and
    removal rows moved (a message of its own, so `renamed` is the 1.0.0 line it always was),
-   `renamed_authoring` with the authoring requests moved (likewise), `renamed_conversations` with the conversations moved, of either kind (likewise, 0 when
+   `renamed_authoring` with the authoring requests moved (likewise), `renamed_conversations` with the conversations moved, of any kind: ask, explain or teacher (likewise, 0 when
    there were none), then `done`.
 4. Name the course in `server/.env`: `SCHOOL_COMPOSE_COURSE=` (empty) and
    `SCHOOL_COURSES=aion=/course,...` with any other courses.
