@@ -13,11 +13,14 @@
 // section at a time, through the registry slides block. It reads the lesson in the slides view,
 // which opens no encounter, sends no `?aid=` and no write: its quizzes and explain blocks are shown
 // to read only, so there is nothing to answer, no help shown to record, and nothing for the outbox.
+// In the web view, selecting text offers Ask about this (flyingrobots/school#228,
+// web/src/components/ask.tsx); the slides view offers no asking, since it opens no encounter.
 import * as React from "react"
 import { useShortcut } from "@ui-sdk/react/shortcuts"
 import { HistoryIcon, PresentationIcon } from "lucide-react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router"
 
+import { AskAbout } from "@/components/ask"
 import {
   Explain,
   ExplainReadOnly,
@@ -409,6 +412,11 @@ function Played({
           <ReadAloud
             readKey={`lesson:${course}/${page.id}`}
             request={{ course, lesson: page.id }}
+          />
+          <AskAbout
+            course={course}
+            page={page}
+            encounterId={lesson.encounterId}
           />
         </>
       }

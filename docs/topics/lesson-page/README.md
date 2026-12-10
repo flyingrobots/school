@@ -33,7 +33,9 @@ next one.
 
 Under the title a **Slides** button (`P`) opens the same lesson in [the slides view](#the-slides-view),
 and **Read aloud** (`R`) reads the lesson aloud, with a playback bar at the bottom of the page and
-none of its answers ([reading aloud](../reading-aloud/README.md)).
+none of its answers ([reading aloud](../reading-aloud/README.md)). Selecting text offers **Ask about
+this** (`A`) ([asking about a passage](#asking-about-a-passage)), and once this encounter holds a
+question, **Your questions** opens them again.
 
 The frame and the reading blocks are the `@flyingrobots/lesson` registry block
 (`web/src/components/lesson.tsx`, installed with the shadcn CLI, never edited here). School's own
@@ -130,6 +132,59 @@ a block:
 - An exposure School answers 400 or 409 is final and not resent, and so is 501, which a record that
   stores no exposures would answer (the server on Postgres never does). Nothing about exposures is
   ever shown to the learner.
+
+## Asking about a passage
+
+A learner can ask about words in the lesson without leaving it (RFC 6 §5.6,
+flyingrobots/school#228). The page is `AskAbout` in `web/src/components/ask.tsx`, over
+`POST /api/ask` and `GET /api/courses/:course/lessons/:lesson/conversations`
+([asking about a passage](../architecture/README.md#asking-about-a-passage)), through
+`web/src/lib/ask-api.ts`.
+
+| Part | Wide screen | Phone (below 768 px) |
+| --- | --- | --- |
+| The offer | **Ask about this**, with its `Kbd` hint `A`, in a `Popover` above the selection | The same button in a bar fixed to the bottom of the screen, above the read-aloud bar when that shows, clear of the phone's own selection menu |
+| The panel | A `Sheet` on the right, not modal: the lesson stays readable, scrollable and selectable beside it | A `Drawer` from the bottom |
+
+_Table 1. Where the offer and the panel are, by screen width (`useIsMobile`)._
+
+- **The passage.** Any text selected in the lesson's body is a passage, anchored to the block it
+  begins in (`data-block-id`), or to the section whose heading it begins in. It may run on across
+  blocks. A selection that is empty, only whitespace, outside the lesson's body or inside a text
+  field offers nothing, and `A` then does nothing; so does `A` while typing or with focus in an
+  explain block. A passage over 2,000 characters is not offered; the offer asks for a shorter one.
+- **The panel** quotes the passage, then takes the question: "What would you like to know about
+  this passage?" `Enter` asks; `Shift Enter` is a new line; `Esc` closes the panel. Under it, in
+  muted words: "Answers come from an AI and may not be right; each one shows the parts of this
+  course it used." It says nothing about what asking does to the lesson's quizzes.
+- **The answer** streams into the registry `markdown` item as School sends it, after a Spinner
+  with "Reading the passage…" until the first words. It carries an **AI answer** badge with the
+  robot icon and, once done, "Answered by" and the agent's name. Under it, **From this course**
+  lists each quote School checked: the source's title (the lesson, a section, or a reference
+  document), linking to it, and the words quoted. An answer with no checked quote says "This
+  answer doesn't point to a part of this course. Would the course's own sources help here?"
+- **Raw HTML in an answer is shown as text.** A remark plugin turns every HTML node of the answer
+  into a text node before Streamdown renders it, so a `<script>` or an `onerror=` is shown as the
+  characters it is and never becomes an element. Markdown (bold, lists, code) still renders.
+- **No answer.** When the answer fails or is cut off, the panel says "No answer came back this
+  time. Would you like to ask again?" with **Ask again**, which asks the same words as a new
+  question in the same conversation. A question the record holds with no reply says "This question
+  has no saved answer. Would you like to ask it again?" with the same button. A refusal before the
+  answer begins (no bridge, a passage School cannot find, safe mode) shows School's own words.
+- **Held until the outbox is empty.** Before it sends a question, the page sends whatever waits in
+  [the outbox](#the-outbox) (`drained` in `web/src/lib/outbox.ts`). If anything is still waiting,
+  or School cannot be reached, the question is not sent: the panel says "School can't be reached
+  right now. Would you like to ask once it's back?" and keeps the question typed. So the question's
+  `ai-help` exposure, which School records before any model runs, never comes before an answer
+  or exposure the learner made first (RFC 6 §5.1).
+- **Read back from the record.** Nothing about a conversation is kept in browser storage. On load
+  the page reads the lesson's conversations and keeps those this encounter opened; when there are
+  any, **Your questions**, with their number, opens the panel on them. Conversations from earlier
+  encounters and follow-up questions are later steps (RFC 6 steps 6 and 7).
+
+The aid rule is School's, not the page's: School records the question's `ai-help` exposure itself
+([due review](../due-review/README.md)). The page records nothing for it.
+
 ## The slides view
 
 `/courses/:course/lessons/:lesson?view=slides` presents the lesson as slides (flyingrobots/school#43),
@@ -241,6 +296,21 @@ a slide animates in its first frame unless the context asks for reduced motion, 
 button, `P`, `Esc` and Web view go between the two views on the client. `web/test/slides.test.tsx`
 tests the registry slides block on its own, including that its keys do nothing while focus is
 elsewhere; `web/test/quiz.test.tsx` and `web/test/explain.test.tsx` test the read-only blocks.
+
+Asking about a passage is tested in `web/test/ask.test.ts`, in Chrome against a real School and a
+fake bridge that streams a scripted answer and can hold it after its first piece. The page's `/api`
+requests reach School through Vite's proxy, not a route handler that fetches and fulfils, so the
+answer arrives as it streams. The cases: `A` and the button each open the panel with the passage;
+the first piece shows while the bridge holds the rest, then the answer is labelled, with its agent
+and its sources, and School's record holds the conversation; a reload shows it under **Your
+questions**; at 390 px the bar and the drawer are used and at 1280 px the popover and the sheet;
+the panel takes the theme's popover colours in light and in dark; an answer's `<img onerror>` and
+`<script>` are shown as text and never run; with nothing selected `A` does nothing; a selection
+across blocks is anchored to the block it begins in; offline, the question is kept and nothing is
+asked; a question waits while an answer made offline is in the outbox; and nothing is kept in
+`localStorage`, `sessionStorage` or any database but the outbox's. `web/test/ask.test.tsx` tests
+the NDJSON reader, `drained`, the panel's words against [School's voice](../voice/README.md), and
+an answer holding each payload of the cross-site scripting corpus.
 
 The "delayed review" group seeds the record with an answer from two days ago before School starts.
 It checks that the Review section and its reason come before the lesson's own quiz, and that a
