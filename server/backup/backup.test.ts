@@ -17,7 +17,7 @@ import { replayLearnerHistory } from "../contract/learner-history.ts";
 import type { LearningRecord } from "../core/ports.ts";
 import { appUrl, scratchPostgres, TEST_APP_PASSWORD, TEST_POSTGRES_URL } from "../testing/postgres.ts";
 import { publishedIn, wellFormed, type Line } from "../testing/schemas.ts";
-import { dockerConnection } from "../testing/docker-connection.ts";
+import { dockerConnection, dockerScratchRoot } from "../testing/docker-connection.ts";
 
 setDefaultTimeout(120_000); // each case starts containers and copies databases
 
@@ -69,6 +69,9 @@ describe("the backup service in compose.yaml", () => {
 // --- Running the script and the restore in the database's image ---------------------------------
 
 /** Where a container reaches the scratch server, and its connection settings, from SCHOOL_TEST_POSTGRES_URL. */
+/** Where a directory a container mounts is made: one the Docker daemon sees at the same path. */
+const dockerScratch = dockerScratchRoot(process.env, tmpdir());
+
 const connection = (database: string) =>
   dockerConnection(TEST_POSTGRES_URL!, database, process.platform, process.env.SCHOOL_TEST_DOCKER_NETWORK);
 
@@ -104,7 +107,7 @@ const backupOnce = (dir: string, database: string, extra: Record<string, string>
  * run names its dump school-<stamp>.dump: two runs "in the same second", on demand.
  */
 function frozenClock(stamp: string): string[] {
-  const bin = mkdtempSync(join(tmpdir(), "school-backup-bin-"));
+  const bin = mkdtempSync(join(dockerScratch, "school-backup-bin-"));
   cleanup.push(bin);
   writeFileSync(join(bin, "date"), `#!/bin/sh\necho ${stamp}\n`, { mode: 0o755 });
   return ["-v", `${bin}:/frozen:ro`, "-e", "PATH=/frozen:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"];
@@ -137,7 +140,7 @@ function lines(r: Ran, own: (l: Record<string, unknown>) => boolean = () => fals
  * `body` exits, the real pg_dump with the script's arguments.
  */
 function fakePgDump(body: string): string[] {
-  const bin = mkdtempSync(join(tmpdir(), "school-backup-pgdump-"));
+  const bin = mkdtempSync(join(dockerScratch, "school-backup-pgdump-"));
   cleanup.push(bin);
   writeFileSync(join(bin, "pg_dump"), `#!/bin/sh\n${body}\nPATH=\${PATH#/fake:} exec pg_dump "$@"\n`, { mode: 0o755 });
   chmodSync(bin, 0o755);
@@ -171,7 +174,7 @@ function noting(r: LearningRecord, calls: Call[]): LearningRecord {
 
 const scratch = scratchPostgres();
 const folder = () => {
-  const dir = mkdtempSync(join(tmpdir(), "school-backup-"));
+  const dir = mkdtempSync(join(dockerScratch, "school-backup-"));
   chmodSync(dir, 0o755); // as a fresh volume or folder may be; the script must close it
   return dir;
 };
@@ -332,7 +335,7 @@ describe.skipIf(TEST_POSTGRES_URL === undefined)("backup and restore on a real P
     const { url } = await scratch.fresh();
     const dir = folder();
     cleanup.push(dir);
-    const secrets = mkdtempSync(join(tmpdir(), "school-backup-secret-"));
+    const secrets = mkdtempSync(join(dockerScratch, "school-backup-secret-"));
     cleanup.push(secrets);
     const real = connection("x").env.PGPASSWORD!;
     writeFileSync(join(secrets, "postgres_password"), `${real}\n`, { mode: 0o600 });
@@ -495,7 +498,7 @@ describe("the backup job's output (server/backup/schemas/)", () => {
   });
 
   test("backup --help with no published schemas beside the script: one valid refused line, exit 2", async () => {
-    const lone = mkdtempSync(join(tmpdir(), "school-backup-lone-"));
+    const lone = mkdtempSync(join(dockerScratch, "school-backup-lone-"));
     cleanup.push(lone);
     copyFileSync(SCRIPT, join(lone, "backup.sh"));
     const r = await onHost(["--help"], {}, join(lone, "backup.sh"));

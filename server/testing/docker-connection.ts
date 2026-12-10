@@ -33,6 +33,7 @@ export function dockerConnection(url: string, database: string, platform: string
  * process's own temporary directory, which CI's and a Mac's daemon see). `env` is passed in.
  */
 export function dockerScratchRoot(env: Record<string, string | undefined>, fallback: string): string {
-  void env; void fallback;
-  throw new Error("not implemented: dockerScratchRoot (flyingrobots/school#494)");
+  const root = env.SCHOOL_TEST_DOCKER_TMPDIR;
+  if (root === "") throw new Error("SCHOOL_TEST_DOCKER_TMPDIR is empty: name a directory the Docker daemon sees, or unset it");
+  return root ?? fallback;
 }

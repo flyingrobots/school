@@ -23,10 +23,11 @@ services:
       # The backup tests' sibling `docker run` joins this network to reach `postgres` by name
       # (server/testing/docker-connection.ts).
       SCHOOL_TEST_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME}_default
-      # Scratch outside the checkout (School refuses a course store inside the framework), with a
-      # short path (Chromium's socket path has a limit), at the host's own path (a sibling
-      # `docker run` mounts a test's temporary directory).
-      TMPDIR: ${SCHOOL_TMP}
+      # TMPDIR stays the container's own /tmp: a bind mount on a Mac ignores file modes, and a test
+      # that makes a file unreadable must find it so. Only a directory a sibling `docker run` mounts
+      # goes here (server/testing/docker-connection.ts): outside the checkout, since School refuses
+      # a course store inside the framework, and at the host's own path.
+      SCHOOL_TEST_DOCKER_TMPDIR: ${SCHOOL_TMP}
       TZ: UTC
       SCHOOL_WORKSPACE: ${SCHOOL_WORKSPACE}
     volumes:
@@ -38,7 +39,7 @@ services:
       - type: bind
         source: ${SCHOOL_GIT_COMMON}
         target: ${SCHOOL_GIT_COMMON}
-      # TMPDIR, at the host's own path.
+      # SCHOOL_TEST_DOCKER_TMPDIR, at the host's own path.
       - type: bind
         source: ${SCHOOL_TMP}
         target: ${SCHOOL_TMP}

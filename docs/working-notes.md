@@ -184,16 +184,19 @@ Practical notes for anyone — human or agent — changing the framework.
     the host's own path, and its git directory too, since a worktree's `.git` file names it and Bun
     finds no tests without it. `server/`, `host/` and `web/` `node_modules` are named volumes, so a
     container run never touches the host's installs; the entrypoint installs each from its
-    lockfile when it changed. `TZ` is UTC, as on CI.
+    lockfile when it changed. Tests run as the image's `node` user, not root. `TZ` is UTC, as on CI.
   - `postgres`: CI's `postgres:18.7` by digest, data on tmpfs, `fsync` off; disposable, and not the
     app's record (`server/compose.yaml`). It keeps running between runs;
     `docker compose -f .devcontainer/compose.yaml down` stops it.
-  - `.devcontainer/init.sh` (run by both) writes `.devcontainer/.env`: the checkout's path and a
-    compose project name of its own, so worktrees never share containers, networks or volumes.
+  - `.devcontainer/init.sh` (run by both) writes `.devcontainer/.env`: the checkout's path, its
+    git directory, that shared directory and a compose project name of its own, so worktrees never
+    share containers, networks, volumes or scratch.
   - The backup tests' sibling `docker run` uses the host's Docker daemon through its socket, which
     `dev` mounts; that gives `dev` control of the daemon. It joins the compose network
-    `SCHOOL_TEST_DOCKER_NETWORK` (`server/testing/docker-connection.ts`), and its temporary
-    directories live under `.tmp/` in the checkout (`TMPDIR`), a path the daemon sees.
+    `SCHOOL_TEST_DOCKER_NETWORK` (`server/testing/docker-connection.ts`), and the directories it
+    mounts are made under `SCHOOL_TEST_DOCKER_TMPDIR`, `/tmp/school-test-<id>` on the host, at the
+    same path in `dev`. `TMPDIR` stays the container's own `/tmp`: a bind mount on a Mac ignores
+    file modes, so a test that makes a file unreadable would find it readable there.
   - `server/devcontainer.test.ts` holds the Postgres digest, Bun's version and this wiring to CI's.
 - A test that starts School or the bridge goes through `server/testing/processes.ts` and never picks a
   port: it reads `url` and `port` from what the helper returns. The bridge is started on port 0 and

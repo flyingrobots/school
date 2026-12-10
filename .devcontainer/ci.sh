@@ -3,8 +3,9 @@
 # .github/workflows/test.yml after its installs, which the entrypoint has done. `./test` with no
 # command runs this. Keep the two in step.
 #
-# Environment: SCHOOL_TEST_POSTGRES_URL and TMPDIR, from .devcontainer/compose.yaml.
-# Effects: writes $TMPDIR/junit.xml. Exit: 0 when every check passes, else the first failure's status.
+# Environment: SCHOOL_TEST_POSTGRES_URL, from .devcontainer/compose.yaml.
+# Effects: writes ${TMPDIR:-/tmp}/junit.xml. Exit: 0 when every check passes, else the first
+# failure's status.
 
 main() {
   if ((BASH_VERSINFO[0] < 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] < 2))); then
@@ -16,7 +17,7 @@ main() {
   shopt -u patsub_replacement
   unset CDPATH GLOBIGNORE
   : "${SCHOOL_TEST_POSTGRES_URL:?SCHOOL_TEST_POSTGRES_URL required}"
-  local junit="${TMPDIR:?TMPDIR required}/junit.xml"
+  local junit="${TMPDIR:-/tmp}/junit.xml"
   bunx tsc -p server
   bunx tsc -p host
   bunx tsc -p bridge

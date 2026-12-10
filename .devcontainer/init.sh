@@ -6,8 +6,9 @@
 # Tools: git, cksum. Effects: writes <checkout>/.devcontainer/.env (gitignored) with
 # COMPOSE_PROJECT_NAME (school-test- and a checksum of the path, so each checkout has containers,
 # a network and package volumes of its own), SCHOOL_WORKSPACE (the checkout's physical path),
-# SCHOOL_GIT_COMMON (its git directory, which a worktree's .git file names) and SCHOOL_TMP (the
-# tests' TMPDIR: /tmp/school-test-<checksum>, outside the checkout and short); creates SCHOOL_TMP.
+# SCHOOL_GIT_COMMON (its git directory, which a worktree's .git file names) and SCHOOL_TMP
+# (/tmp/school-test-<checksum>: where a test makes a directory a sibling container mounts, outside
+# the checkout); creates SCHOOL_TMP.
 # Exit: 0, or 2 on a bad argument or a path compose cannot carry.
 set -eu
 
