@@ -1,20 +1,14 @@
 # Lesson blocks
 
-Reference: the block JSON a lesson file is written in. `server/blocks.ts` is the rule; this page
-states every check it makes. How each block looks is in [the lesson page](../lesson-page/README.md#what-it-shows).
+Reference: the block JSON a lesson file is written in. `server/blocks.ts` is the rule; this page states every check it makes. How each block looks is in [the lesson page](../lesson-page/README.md#what-it-shows).
 
 ## Files
 
-A course's `lessons/` folder holds one lesson per `*.json` file, read in file-name order, so
-`0001-…json`, `0002-…json` keep lessons in order. A course with no `lessons/` folder has no lessons
-yet; that is not an error. Other files in the folder are ignored.
+A course's `lessons/` folder holds one lesson per `*.json` file, read in file-name order, so `0001-…json`, `0002-…json` keep lessons in order. A course with no `lessons/` folder has no lessons yet; that is not an error. Other files in the folder are ignored.
 
-Each file is valid JSON, and its root is a `page` block. All files load together: block ids are
-unique across the whole course, and a `ref` can point into another file.
+Each file is valid JSON, and its root is a `page` block. All files load together: block ids are unique across the whole course, and a `ref` can point into another file.
 
-When any file breaks a rule below, the whole lesson set is refused, and the error names the file
-and the path to the block (`0002-rounds.json > rounds > rounds-q1: exactly one choice must be correct`).
-A running server keeps serving the last set that loaded and reports the error.
+When any file breaks a rule below, the whole lesson set is refused, and the error names the file and the path to the block (`0002-rounds.json > rounds > rounds-q1: exactly one choice must be correct`). A running server keeps serving the last set that loaded and reports the error.
 
 ## Every block
 
@@ -26,8 +20,7 @@ Every block is a JSON object with a string `type` and a string `id`.
 | `id` never starts with `school:` | School adds blocks of its own (the review section) under those ids |
 | `type` is one of the nine below | Anything else is refused as an unknown block type |
 
-Keep an `id` once learners have used it. Changing it starts a new block with no history.
-Keys a type does not list are ignored.
+Keep an `id` once learners have used it. Changing it starts a new block with no history. Keys a type does not list are ignored.
 
 ## `page`
 
@@ -59,6 +52,7 @@ A heading and its children. A section inside a section is a heading one level de
 | --- | --- | --- |
 | `title` | yes | String |
 | `children` | yes | Array of blocks or refs |
+| `needs` | no | Array of concept ids, each once; `[]` for none. Makes the section a **concept** of a course's [learning path](README.md#the-learning-path), and is refused in a course that does not declare `learningPath`. Only a section may have it |
 
 ```json
 {
@@ -71,9 +65,7 @@ A heading and its children. A section inside a section is a heading one level de
 
 ## `prose`, `card`, `quote` and `aside`
 
-Reading blocks. Each one has a single key, `html` (required, a string). The HTML is sanitised
-when it is shown. `prose` is shown plain, `card` in a card, `quote` as a quotation and `aside` as a
-callout.
+Reading blocks. Each one has a single key, `html` (required, a string). The HTML is sanitised when it is shown. `prose` is shown plain, `card` in a card, `quote` as a quotation and `aside` as a callout.
 
 ```json
 { "type": "card", "id": "rounds-card", "html": "<p><strong>Rounds:</strong> 1 2 3 4 5 6.</p>" }
@@ -99,8 +91,7 @@ One question with choices, answered while reading.
 
 - Exactly one choice has `"correct": true`.
 - Each choice `id` matches `^[a-z0-9-]+$` and is unique within the quiz.
-- Keep a choice's `id` tied to its meaning. A recorded answer survives rewording or reordering the
-  choices, but not changing what an `id` means.
+- Keep a choice's `id` tied to its meaning. A recorded answer survives rewording or reordering the choices, but not changing what an `id` means.
 
 ```json
 {
@@ -117,8 +108,7 @@ One question with choices, answered while reading.
 
 ## `explain`
 
-The learner explains something in their own words, and a grader checks the explanation against the
-sources.
+The learner explains something in their own words, and a grader checks the explanation against the sources.
 
 | Key | Required | Holds |
 | --- | --- | --- |
@@ -165,12 +155,10 @@ A tree of labelled ideas. `root` is required, and is a node:
 
 ## Reuse by `ref`
 
-Anywhere a page or section lists a child, `{ "ref": "<id>" }` places a block defined elsewhere,
-in any lesson file. It is the same block, with one history, not a copy.
+Anywhere a page or section lists a child, `{ "ref": "<id>" }` places a block defined elsewhere, in any lesson file. It is the same block, with one history, not a copy.
 
 - The `id` must exist, or the set is refused (`unknown ref`).
-- A block may appear under several parents, but never inside itself, directly or through other
-  refs (`reference cycle`).
+- A block may appear under several parents, but never inside itself, directly or through other refs (`reference cycle`).
 
 ```json
 {

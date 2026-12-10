@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "school.check.warning/1.0.0",
+  "title": "Warning",
+  "description": "On stdout, after path and before done: something in the course's learning path that is probably a mistake but does not stop School serving it (RFC 14 Table 5.2, rules 8 and 9). The exit code stays 0.",
+  "type": "object",
+  "properties": {
+    "_schema": {
+      "type": "object",
+      "description": "The schema this line follows.",
+      "properties": {
+        "id": {
+          "const": "school.check.warning"
+        },
+        "version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "kind": {
+      "const": "school.check",
+      "description": "The program that printed the line."
+    },
+    "event": {
+      "const": "warning"
+    },
+    "run": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "One id per invocation, on every line it prints."
+    },
+    "at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+      "description": "When the line was printed, UTC."
+    },
+    "rule": {
+      "enum": [
+        8,
+        9
+      ],
+      "description": "The rule's number in RFC 14 Table 5.2."
+    },
+    "file": {
+      "type": "string",
+      "description": "The lesson file the finding is in."
+    },
+    "id": {
+      "type": "string",
+      "description": "The concept or section it is about."
+    },
+    "message": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "_schema",
+    "kind",
+    "event",
+    "run",
+    "at",
+    "rule",
+    "file",
+    "id",
+    "message"
+  ],
+  "additionalProperties": false
+}

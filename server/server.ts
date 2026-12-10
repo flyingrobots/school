@@ -4,6 +4,7 @@ import { join, normalize, sep } from "node:path";
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { askRoute, type AskSource } from "./ask.ts";
 import { lastValidLoader, quizIds, quizzes, type Block } from "./blocks.ts";
+import { checkLearningPath } from "./learning-path.ts";
 import { PROMPT_VERSION, RUBRIC_VERSION, bridgeConfig, callBridge } from "./grade.ts";
 import { openDatabase, redact, Refused } from "./adapters/database.ts";
 import { InUse } from "./adapters/lock.ts";
@@ -202,10 +203,11 @@ function referenceDocs(c: Course): string[] {
 }
 
 // Lessons are reloaded on every request so edits show up without a restart. A reload that
-// fails validation falls back to the course's last valid set, and the failure is logged.
+// fails validation, its learning path's included (RFC 14 §5.2), falls back to the course's last
+// valid set, and the failure is logged.
 const loadLessons = lastValidLoader();
-function lessons(c: Course) {
-  const { library, error } = loadLessons(c.lessons);
+function lessons(c: ServedCourse) {
+  const { library, error } = loadLessons(c.lessons, (l) => void checkLearningPath(l, c.learningPath));
   if (error !== null) {
     console.error(`school: ${c.name}: ${error.message}${library !== null ? " (serving the last valid lesson set)" : ""}`);
   }
@@ -336,7 +338,7 @@ const unavailableJson = (u: UnavailableCourse) =>
  * A course as the home page needs it: each lesson's quizzes in document order, and the quizzes ever
  * answered correctly in each. Null when the course's lessons cannot be read.
  */
-async function outline(c: Course): Promise<CourseOutline | null> {
+async function outline(c: ServedCourse): Promise<CourseOutline | null> {
   let pages: Block[];
   try {
     const { library } = lessons(c);
@@ -402,7 +404,7 @@ function validZone(tz: string): string | null {
 const BAD_ZONE = { error: "tz must be an IANA time zone, such as America/Los_Angeles" };
 
 /** Each served course's pages that can be read, or none. */
-function readablePages(c: Course): Extract<Block, { type: "page" }>[] {
+function readablePages(c: ServedCourse): Extract<Block, { type: "page" }>[] {
   try {
     const { library } = lessons(c);
     return library === null ? [] : library.pages.flatMap((p) => (p.type === "page" ? [p] : []));
@@ -596,7 +598,7 @@ function aidParam(params: URLSearchParams): { aid: AidTracking } | null {
 }
 
 /** The lesson `id` of `c` with its neighbours and its course's pages, or the reply that says why not. */
-function findLesson(c: Course, id: string) {
+function findLesson(c: ServedCourse, id: string) {
   const { library, error } = lessons(c);
   if (library === null) return json({ error: error?.message ?? "the lessons could not be loaded" }, 500);
   const { pages } = library;
@@ -611,7 +613,7 @@ function findLesson(c: Course, id: string) {
  * such as another page's `<img>`, can change it (flyingrobots/school#321). The web view's encounter
  * is opened with a POST (openLessonJson).
  */
-function lessonJson(c: Course, id: string, viewParam: string | null): Response {
+function lessonJson(c: ServedCourse, id: string, viewParam: string | null): Response {
   const view = isView(viewParam) ? viewParam : "web";
   const found = findLesson(c, id);
   if (found instanceof Response) return found;
@@ -622,7 +624,7 @@ function lessonJson(c: Course, id: string, viewParam: string | null): Response {
  * Opens one lesson in the web view: opens or resumes the learner's encounter and includes what is
  * already answered in it, and any items due for review. A POST, so the write guard covers it.
  */
-async function openLessonJson(c: Course, id: string, aidTracking: AidTracking, tz: string): Promise<Response> {
+async function openLessonJson(c: ServedCourse, id: string, aidTracking: AidTracking, tz: string): Promise<Response> {
   const found = findLesson(c, id);
   if (found instanceof Response) return found;
   const { library, page, base } = found;

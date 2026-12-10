@@ -2,10 +2,13 @@
 // one place the start-up numbers live; it is a test helper and is not shipped in the image
 // (server/.dockerignore, checked by server/docker.test.ts).
 //
-// - READY_MS (10 s): how long one process may take, from the call to answering its readiness
-//   endpoint, before start() fails. The failure names the process, the time it waited, what the
-//   last probe got, and everything the process wrote to stdout and stderr, so a slow start is told
-//   apart from a broken one.
+// - READY_MS (60 s, or SCHOOL_TEST_READY_MS): how long one process may take, from the call to
+//   answering its readiness endpoint, before start() fails. The failure names the process, the time
+//   it waited, what the last probe got, and everything the process wrote to stdout and stderr, so a
+//   slow start is told apart from a broken one. A process that exits fails at once, whatever the
+//   budget, so only a start that hangs waits it out. It was 10 s until flyingrobots/school#442:
+//   at load average ~58 a start passed 10 s (an initdb alone takes 2.5 to 4 s at ~40, below) and
+//   every test that started School failed in its beforeAll, though nothing was broken.
 // - WORK_MS (5 s, Bun's default timeout): what a hook or test gets for its own work.
 // - timeout(starts): the explicit timeout for a hook or test that starts `starts` processes,
 //   starts × READY_MS + WORK_MS, always larger than the readiness poll, so a slow start fails
@@ -41,7 +44,17 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { openDatabase } from "../adapters/database.ts";
 
-export const READY_MS = 10_000;
+/**
+ * The readiness budget: SCHOOL_TEST_READY_MS when set, a positive whole number of milliseconds, else 60 s.
+ * A malformed value throws, so a typo cannot quietly bring back a short budget.
+ */
+export function readyBudget(env: Record<string, string | undefined>): number {
+  const raw = env.SCHOOL_TEST_READY_MS;
+  if (raw === undefined) return 60_000;
+  if (!/^[1-9][0-9]*$/.test(raw)) throw new Error(`SCHOOL_TEST_READY_MS must be a positive whole number of milliseconds, not ${JSON.stringify(raw)}`);
+  return Number(raw);
+}
+export const READY_MS = readyBudget(process.env);
 export const WORK_MS = 5_000;
 export const PORT_ATTEMPTS = 5;
 export const timeout = (starts: number) => starts * READY_MS + WORK_MS;

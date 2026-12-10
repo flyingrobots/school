@@ -1,7 +1,6 @@
 # A course's folder
 
-Reference: what School reads from a course's folder, the one `SCHOOL_COURSES` (or `SCHOOL_COURSE`,
-or `SCHOOL_UNTRUSTED_COURSES` for [an untrusted course](#trusted-and-untrusted-courses)) names, or that an install puts in the course store ([an installed course's folder](#an-installed-courses-folder)). School reads the folder and never writes to it ([ADR 6](../../adr/0006-separate-framework-lessons-and-learner-state.md)).
+Reference: what School reads from a course's folder, the one `SCHOOL_COURSES` (or `SCHOOL_COURSE`, or `SCHOOL_UNTRUSTED_COURSES` for [an untrusted course](#trusted-and-untrusted-courses)) names, or that an install puts in the course store ([an installed course's folder](#an-installed-courses-folder)). School reads the folder and never writes to it ([ADR 6](../../adr/0006-separate-framework-lessons-and-learner-state.md)).
 
 | Path | Required | Holds | Read |
 | --- | --- | --- | --- |
@@ -9,15 +8,11 @@ or `SCHOOL_UNTRUSTED_COURSES` for [an untrusted course](#trusted-and-untrusted-c
 | `lessons/*.json` | no | The lessons, one block-JSON page per file, in file-name order | On every request, so an edit shows without a restart |
 | `reference/**` | no | Reference documents, and any file beside them, served read-only at `/courses/:course/reference/<path>` | On every request |
 
-Anything else in the folder (`README.md`, `OBJECTIVES.md`, `RESOURCES.md`) is for the course's
-authors and readers; School does not read it.
+Anything else in the folder (`README.md`, `OBJECTIVES.md`, `RESOURCES.md`) is for the course's authors and readers; School does not read it.
 
-The blocks a lesson file is written in, and every rule they must meet, are in
-[lesson blocks](blocks.md).
+The blocks a lesson file is written in, and every rule they must meet, are in [lesson blocks](blocks.md).
 
-An agent writes and revises courses with the `school` skill,
-[`.agents/skills/school/`](../../../.agents/skills/school/SKILL.md), which links to these pages
-and ends with `school check`. Its `example/` is a small complete course.
+An agent writes and revises courses with the `school` skill, [`.agents/skills/school/`](../../../.agents/skills/school/SKILL.md), which links to these pages and ends with `school check`. Its `example/` is a small complete course.
 
 ## Checking a course
 
@@ -26,10 +21,7 @@ and ends with `school check`. Its `example/` is a small complete course.
 ./school check --help | --schema
 ```
 
-`school check` loads a course folder with School's own loader, the one the server uses for
-`course.json` and `lessons/`, and says whether School would serve it. It reads the folder, writes
-nothing, and needs no secret and no Docker. Run it before saying a course is ready. The loader
-stops at the first problem, so that is the one reported; fix it and run the check again.
+`school check` loads a course folder with School's own loader, the one the server uses for `course.json` and `lessons/`, and says whether School would serve it. It reads the folder, writes nothing, and needs no secret and no Docker. Run it before saying a course is ready. The loader stops at the first problem, so that is the one reported; fix it and run the check again.
 
 | Exit | Means |
 | --- | --- |
@@ -37,33 +29,27 @@ stops at the first problem, so that is the one reported; fix it and run the chec
 | 1 | School would refuse it: the error line names the first problem. Or the check itself failed |
 | 2 | No folder, more than one, an unknown argument, or a folder that does not exist. Nothing was checked |
 
-Its output keeps [the programs' output contract](../program-output/README.md#the-contract): JSON
-Lines on stdout and stderr, each line naming its schema in `server/schemas/check/`, with `kind`
-`school.check`, an `event`, the invocation's `run` and the time (`at`). `--human` prints prose.
+Its output keeps [the programs' output contract](../program-output/README.md#the-contract): JSON Lines on stdout and stderr, each line naming its schema in `server/schemas/check/`, with `kind` `school.check`, an `event`, the invocation's `run` and the time (`at`). `--human` prints prose.
 
 | `_schema.id` | Stream | Fields beyond the envelope | When |
 | --- | --- | --- | --- |
 | `school.check.help` | stdout | `command`, `usage`, `summary`, `options`, `exit`, `output` | First line of `--help` |
 | `school.check.schema` | stdout | `id`, `version`, `schema` | `--schema`, and `--help` after its help line |
 | `school.check.start` | stdout | `folder`, as an absolute path | First, once the arguments are accepted |
-| `school.check.manifest` | stdout | `summary`, `author`, `license` and `format`, each null when not declared | Just before `done`, on success; not printed with `--human` |
+| `school.check.manifest` | stdout | `summary`, `author`, `license` and `format`, each null when not declared | After `start` on success: before `path` for an opted-in course, otherwise just before `done`; not printed with `--human` |
+| `school.check.path` | stdout | `version`, `weights` (as declared), `concepts` (each `id`, `title`, `file`, `needs`, `quizzes`, in the author's order) | After `manifest`, only for a course that opts into the [learning path](#the-learning-path) |
+| `school.check.warning` | stdout | `rule` (8 or 9), `file`, `id`, `message` | After `path`, once per warning; the exit code stays 0 |
+| `school.check.note` | stdout | `rule` (10), `file`, `id`, `message` | After the warnings, once per note; the exit code stays 0 |
 | `school.check.done` | stdout | `ok`, `folder`, `title` (null when none is declared), `lessons` (each `file`, `id`, `title`, `quizzes`, `explains`), and the course's `quizzes` and `explains` | Last, before exit 0 |
 | `school.check.error.invalid` | stderr | `error`, `code` (1), `file` (`course.json`, a lesson file, or null for a problem across files, such as an unknown ref), `message` | School would refuse the course |
 | `school.check.error.usage` | stderr | `error`, `code` (2), `message` | A bad argument or no such folder |
 | `school.check.error.failed` | stderr | `error`, `code` (1), `message` | Anything else went wrong |
 
-A quiz or explain block reused through `ref` counts once. `school.check.done` stays at 1.0.0, so a consumer written against it still validates every line; the manifest has a message of its own. `--human` adds the summary, then the
-author, license and format, on lines of their own after the lessons, leaving out any the course
-does not declare.
+A quiz or explain block reused through `ref` counts once. `school.check.done` stays at 1.0.0, so a consumer written against it still validates every line; the manifest has a message of its own. `--human` adds the summary, then the author, license and format, on lines of their own after the lessons, leaving out any the course does not declare.
 
-The checks are also a function for code in `server/`: `checkCourse(folder)` in
-`server/check-course.ts` returns, for a passing course, `ok: true` with the `done` line's fields
-and a `manifest` holding the manifest line's four; for a refused one, `ok: false` with the
-`folder`, `file` and `message` the error line would carry. A folder that does not exist is a
-refusal with `file` null. The program prints its lines from this result.
+The checks are also a function for code in `server/`: `checkCourse(folder)` in `server/check-course.ts` returns, for a passing course, `ok: true` with the `done` line's fields, a `manifest` holding the manifest line's four and, for a course that opts into the learning path, a `path` holding the `path` line's fields and its `findings` (each `severity`, `rule`, `file`, `id`, `message`); for a refused one, `ok: false` with the `folder`, `file` and `message` the error line would carry. A folder that does not exist is a refusal with `file` null. The program prints its lines from this result.
 
-On 2026-11-25, a one-lesson course in a temporary folder shown as `$DIR`, its quiz with two
-correct choices:
+On 2026-11-25, a one-lesson course in a temporary folder shown as `$DIR`, its quiz with two correct choices:
 
 ```text
 $ ./school check $DIR          # stdout
@@ -75,8 +61,7 @@ checking $DIR
 error (invalid) in 0001-rounds.json: 0001-rounds.json > rounds > q1: exactly one choice must be correct
 ```
 
-On 2026-11-26, the same course with the second choice made wrong, its `course.json` declaring
-only `{ "title": "Rounds" }`:
+On 2026-11-26, the same course with the second choice made wrong, its `course.json` declaring only `{ "title": "Rounds" }`:
 
 ```text
 $ ./school check $DIR          # exit 0
@@ -89,9 +74,7 @@ ok: Rounds, 1 lesson, 1 quiz, 0 explain blocks
   0001-rounds.json  Rounds  (1 quiz, 0 explain blocks)
 ```
 
-The same course once its `course.json` also declares
-`"summary": "Ring the bells in order.", "license": "CC-BY-4.0", "format": 1`; only the `manifest`
-line differs, and `done` carries nothing new:
+The same course once its `course.json` also declares `"summary": "Ring the bells in order.", "license": "CC-BY-4.0", "format": 1`; only the `manifest` line differs, and `done` carries nothing new:
 
 ```text
 $ ./school check $DIR          # exit 0
@@ -183,18 +166,14 @@ A folder that holds anything but regular files and folders, such as a symlink, h
 
 ## More than one course under `./school up`
 
-Compose mounts the course in `SCHOOL_COURSE_DIR` at `/course`. School calls that course `course`.
-To serve more courses beside it, set two optional lines in `server/.env`:
+Compose mounts the course in `SCHOOL_COURSE_DIR` at `/course`. School calls that course `course`. To serve more courses beside it, set two optional lines in `server/.env`:
 
 ```sh
 SCHOOL_LIBRARY_DIR=../../school-bells   # mounted read-only at /library
 SCHOOL_COURSES=bells=/library           # name=path pairs, paths inside the container
 ```
 
-For a folder holding several courses, point `SCHOOL_LIBRARY_DIR` at the folder and name each one:
-`SCHOOL_COURSES=bells=/library/bells,chess=/library/chess`. Without `SCHOOL_LIBRARY_DIR`, `/library`
-is the course folder again, and nothing reads it unless `SCHOOL_COURSES` says so. Run `./school up`
-again after changing either line.
+For a folder holding several courses, point `SCHOOL_LIBRARY_DIR` at the folder and name each one: `SCHOOL_COURSES=bells=/library/bells,chess=/library/chess`. Without `SCHOOL_LIBRARY_DIR`, `/library` is the course folder again, and nothing reads it unless `SCHOOL_COURSES` says so. Run `./school up` again after changing either line.
 
 ## Trusted and untrusted courses
 
@@ -232,8 +211,7 @@ The choice is the operator's, never the course's: nothing in a course's folder c
 }
 ```
 
-Only `title` is required. Every other key is optional, and a course that declares only a title, or
-has no `course.json`, loads exactly as one did before they existed.
+Only `title` is required. Every other key is optional, and a course that declares only a title, or has no `course.json`, loads exactly as one did before they existed.
 
 | Field | Required | Type | Meaning |
 | --- | --- | --- | --- |
@@ -242,56 +220,57 @@ has no `course.json`, loads exactly as one did before they existed.
 | `author` | no | non-empty string | Who wrote it. Surrounding spaces are trimmed. |
 | `license` | no | SPDX license expression | The terms a learner, or anyone copying the course, may use it on, such as `MIT`, `MIT OR Apache-2.0` or `GPL-2.0-or-later WITH Classpath-exception-2.0`. Surrounding spaces are trimmed. Parentheses nest at most 32 deep; a deeper expression is refused like any other bad one. |
 | `format` | no | positive integer | The course format the course is written in. Today's, and the only one this School plays, is `1`. |
+| `learningPath` | no | object | Opts the course into the [learning path](#the-learning-path): `version` (`1`), and optionally `weights`. |
 
-The course's **name**, the `name` in `SCHOOL_COURSES=name=path`, stays its slug: it is what
-addresses carry (`/courses/aion`) and what the record stores. A course with no `course.json` is
-called by its name everywhere a title would show.
+The course's **name**, the `name` in `SCHOOL_COURSES=name=path`, stays its slug: it is what addresses carry (`/courses/aion`) and what the record stores. A course with no `course.json` is called by its name everywhere a title would show.
 
-`GET /api/courses` and `GET /api/courses/:course` give `name`, the slug; `title`, the course's
-title or, when it declares none, its name; and `summary`, `author`, `license` and `format`, each
-as declared or null when the course does not declare it. `school check` reports the last four on
-its `manifest` line, and the title on `done`. The course page shows the summary, author and
-license under its heading ([the course page](../course-page/README.md)).
+`GET /api/courses` and `GET /api/courses/:course` give `name`, the slug; `title`, the course's title or, when it declares none, its name; and `summary`, `author`, `license` and `format`, each as declared or null when the course does not declare it. `school check` reports the last four on its `manifest` line, and the title on `done`. The course page shows the summary, author and license under its heading ([the course page](../course-page/README.md)).
 
 ### Licenses
 
-`license` is an [SPDX license expression](https://spdx.github.io/spdx-spec/v2.3/SPDX-license-expressions/)
-(SPDX 2.3, Annex D), checked by `server/spdx.ts`:
+`license` is an [SPDX license expression](https://spdx.github.io/spdx-spec/v2.3/SPDX-license-expressions/) (SPDX 2.3, Annex D), checked by `server/spdx.ts`:
 
-- Each license is an id on the [SPDX License List](https://spdx.org/licenses/), current or
-  deprecated, matched without regard to case, optionally followed by `+` (this version or later);
-  or a `LicenseRef-<name>` for a license of your own.
-- `AND`, `OR` and `WITH` join them, in capitals. `WITH` binds tightest, then `AND`, then `OR`;
-  parentheses group. The name after `WITH` is an id on the SPDX exceptions list, matched without
-  regard to case; a `LicenseRef-` is not an exception. A license takes at most one `WITH`, and
-  `WITH` cannot follow a parenthesised group. A `LicenseRef-` takes no `+`.
+- Each license is an id on the [SPDX License List](https://spdx.org/licenses/), current or deprecated, matched without regard to case, optionally followed by `+` (this version or later); or a `LicenseRef-<name>` for a license of your own.
+- `AND`, `OR` and `WITH` join them, in capitals. `WITH` binds tightest, then `AND`, then `OR`; parentheses group. The name after `WITH` is an id on the SPDX exceptions list, matched without regard to case; a `LicenseRef-` is not an exception. A license takes at most one `WITH`, and `WITH` cannot follow a parenthesised group. A `LicenseRef-` takes no `+`.
 
-A refusal names the rule the expression broke: a lowercase `and`, `or` or `with` where an operator
-belongs, at the top level or inside parentheses, is refused as an operator that is not in capitals;
-where a license belongs (`MIT OR and`), the refusal says a license is expected, with no hint about
-capitals; an empty `license` is refused as empty, and so on.
+A refusal names the rule the expression broke: a lowercase `and`, `or` or `with` where an operator belongs, at the top level or inside parentheses, is refused as an operator that is not in capitals; where a license belongs (`MIT OR and`), the refusal says a license is expected, with no hint about capitals; an empty `license` is refused as empty, and so on.
 
-The lists are `server/spdx-license-ids.ts`, copied from the `spdx-license-ids` package (3.0.24,
-CC0-1.0), and `server/spdx-exception-ids.ts`, from `spdx-exceptions` (2.5.0, CC-BY-3.0, attributed in `NOTICE`), rather than
-added as dependencies; a license or exception published after those releases is refused until the
-lists are updated. School has no preference among licenses: any listed id is accepted.
+The lists are `server/spdx-license-ids.ts`, copied from the `spdx-license-ids` package (3.0.24, CC0-1.0), and `server/spdx-exception-ids.ts`, from `spdx-exceptions` (2.5.0, CC-BY-3.0, attributed in `NOTICE`), rather than added as dependencies; a license or exception published after those releases is refused until the lists are updated. School has no preference among licenses: any listed id is accepted.
 
 ### The course format
 
-`format` says which course format the course is written in, so a School that does not play it says
-so instead of serving it wrongly. This School plays format `1`. A course that declares any other
-format is refused, naming both: `"format" is 2, but this School plays course format 1`. A course
-that declares no format is played as format `1`.
+`format` says which course format the course is written in, so a School that does not play it says so instead of serving it wrongly. This School plays format `1`. A course that declares any other format is refused, naming both: `"format" is 2, but this School plays course format 1`. A course that declares no format is played as format `1`.
+
+### The learning path
+
+A course that declares `learningPath` is a graph of **concepts** (RFC 14, [§5.2](../../rfc/0014-learning-path.md#52-the-course-format)): each concept is a `section` that declares the concepts it [`needs`](blocks.md#section), `[]` for none. The course opts in as a whole, and School and `school check` hold an opted-in course to the rules below. A course without `learningPath` loads exactly as before, with one exception: School used to ignore a `needs` key it did not know, and now refuses `needs` on a block that is not a section, `needs` that is not a list of concept ids, and (rule 6) `needs` on a section of a course that does not opt in, because each can only be a mistake. A School older than the learning path refuses an opted-in course, naming the unknown key `learningPath`, since `course.json` is strict. A course whose quizzes sit in a Practice section at the end of each lesson must move each into the concept it tests before it opts in (rule 5). Serving a path, ranking and planning come in later tasks of RFC 14; today the format is checked and nothing else changes.
+
+```json
+{ "title": "Back to School", "format": 1, "learningPath": { "version": 1, "weights": { "reach": 5 } } }
+```
+
+`version` is the learning path's version, `1`, separate from `format`. `weights` sets this course's weights for the path's ranking, any of `inProgress`, `locality`, `authorOrder`, `unlocks` and `reach`, each a whole number from 0 to 10; a feature it leaves out falls to School's default (RFC 14 §5.5). Any other version, feature or key, or a weight outside 0 to 10 or not a whole number, is refused like any other malformed key.
+
+| # | Rule | Severity |
+| --- | --- | --- |
+| 1 | A concept sits directly in a lesson's `page`, never inside another section, whether written there or placed by `ref` | Refused |
+| 2 | Every entry in `needs` is the id of a concept in the same course | Refused |
+| 3 | `needs` has no cycle; the refusal names it, as `needs cycle: a > c > b > a` | Refused |
+| 4 | Every concept has at least one quiz written inside it; one shown by `ref` belongs to its own concept | Refused |
+| 5 | Every quiz is written inside a concept, its **owner**; show it anywhere else with `ref` | Refused |
+| 6 | `needs` in a course without `learningPath`, naming the first such section; or `learningPath` with no concept | Refused |
+| 7 | At most 1,000 concepts and 10,000 `needs` entries in the course | Refused |
+| 8 | A concept shows, by `ref`, a quiz whose owner it does not need, directly or through its needs | Warned |
+| 9 | A need that another of the concept's needs already needs | Warned |
+| 10 | A section directly on a page that is not a concept: a learner on the path will not see it | Noted |
+
+_Table 3. What an opted-in course is held to (RFC 14 Table 5.2). School reports the first broken rule it finds, naming its file and the concept, section or quiz (the opt-in, then the limits, then the graph: rules 6, 7, 1, 2, 3, 5, 4); a section shown on several pages is noted once; warnings and notes leave `school check`'s exit code at 0._
+
+A refused path is refused like a broken lesson: `school check` exits 1, an install is refused, and a configured course whose lessons change to break the rules keeps serving its last valid set, with the reason in the log. `school check` lists the concepts on its `path` line, with the quizzes each owns, then each warning and note. The checks are in `server/learning-path.ts`.
 
 ### When the file is malformed
 
-`course.json` is checked with Zod (`server/course-file.ts`) when the server starts, and by
-`school check`. A file that is there but is not JSON, is not an object, has no `title`, has any
-key above that is empty, only spaces, or of the wrong type, has a `license` that is not an SPDX
-expression or names a license not on the list, declares a `format` other than `1`, or has any
-other key, stops the start with exit code 2 and a line naming the course, the file and the key.
-School does not start, so no course is half-loaded; `school check` exits 1 with the same message.
-For a course at `/courses/aion` whose `title` is `42`, the server prints:
+`course.json` is checked with Zod (`server/course-file.ts`) when the server starts, and by `school check`. A file that is there but is not JSON, is not an object, has no `title`, has any key above that is empty, only spaces, or of the wrong type, has a `license` that is not an SPDX expression or names a license not on the list, declares a `format` other than `1`, has a malformed `learningPath`, or has any other key, stops the start with exit code 2 and a line naming the course, the file and the key. School does not start, so no course is half-loaded; `school check` exits 1 with the same message. For a course at `/courses/aion` whose `title` is `42`, the server prints:
 
 ```text
 school: course "aion": /courses/aion/course.json is not a course file: "title" Invalid input: expected string, received number. It must be an object such as {"title": "My Course"}
@@ -303,18 +282,15 @@ and for one whose `license` is `Frobnicate-1.0`:
 school: course "aion": /courses/aion/course.json is not a course file: "license" must be an SPDX license expression, such as "MIT OR Apache-2.0": unknown license "Frobnicate-1.0"; it is not on the SPDX License List (use LicenseRef-<name> for one of your own). It must be an object such as {"title": "My Course"}
 ```
 
-The file is read only at start, so a change shows after a restart. Unknown keys are refused rather
-than ignored, so a misspelt `tilte` or `licence` is caught instead of silently ignored.
+The file is read only at start, so a change shows after a restart. Unknown keys are refused rather than ignored, so a misspelt `tilte` or `licence` is caught instead of silently ignored.
 
 The cases are in the [test plan](test-plan.md).
 
-Lessons are written in [School's voice](../voice/README.md): an explain block's prompt is a
-question, never a command.
+Lessons are written in [School's voice](../voice/README.md): an explain block's prompt is a question, never a command.
 
 ## A lesson's hook
 
-A lesson's page block may carry a `hook`: the question the lesson answers, a one-line teaser, and an
-optional picture. The home page shows hooks for the lessons still ahead (`GET /api/showcase`, below).
+A lesson's page block may carry a `hook`: the question the lesson answers, a one-line teaser, and an optional picture. The home page shows hooks for the lessons still ahead (`GET /api/showcase`, below).
 
 ```json
 {
@@ -339,13 +315,6 @@ optional picture. The home page shows hooks for the lessons still ahead (`GET /a
 | `teaser` | yes | One line that makes the question worth answering |
 | `figure` | no | SVG markup, kept to drawing; an untrusted course's is drawn as an image ([trusted and untrusted courses](#trusted-and-untrusted-courses)) |
 
-A figure loses its `style` and `class` attributes and any `<style>` element before it is shown, so colour it with presentation attributes such as `fill="var(--primary)"` and `stroke="var(--chart-1)"`. A figure follows the light and dark themes when it is coloured with the theme's CSS variables:
-`var(--primary)`, `var(--chart-1)` to `var(--chart-5)`, `var(--foreground)`,
-`var(--muted-foreground)` and `var(--background)`. A hook missing its question or teaser, or with a
-figure that is not a string, stops the lesson set from loading, like any other malformed block.
+A figure loses its `style` and `class` attributes and any `<style>` element before it is shown, so colour it with presentation attributes such as `fill="var(--primary)"` and `stroke="var(--chart-1)"`. A figure follows the light and dark themes when it is coloured with the theme's CSS variables: `var(--primary)`, `var(--chart-1)` to `var(--chart-5)`, `var(--foreground)`, `var(--muted-foreground)` and `var(--background)`. A hook missing its question or teaser, or with a figure that is not a string, stops the lesson set from loading, like any other malformed block.
 
-`GET /api/showcase` lists, in course order, every lesson with a quiz not yet answered correctly:
-its course, the course's title, whether the course is trusted (`trusted`), whether the course is started (any of its quizzes answered
-correctly), the lesson's id, title, subtitle and place, and its hook. A lesson without a hook
-offers its title as the question and its subtitle as the teaser, with no figure. A lesson with no
-quizzes is left out, as is a course whose lessons can't be read.
+`GET /api/showcase` lists, in course order, every lesson with a quiz not yet answered correctly: its course, the course's title, whether the course is trusted (`trusted`), whether the course is started (any of its quizzes answered correctly), the lesson's id, title, subtitle and place, and its hook. A lesson without a hook offers its title as the question and its subtitle as the teaser, with no figure. A lesson with no quizzes is left out, as is a course whose lessons can't be read.

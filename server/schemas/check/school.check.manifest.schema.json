@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "school.check.manifest/1.0.0",
   "title": "Manifest",
-  "description": "On stdout, after start and just before done, on success: what course.json declares about the course beyond its title. Each key is null when the course declares none.",
+  "description": "On stdout, after start, on success, before path for a course that opts into the learning path and otherwise just before done: what course.json declares about the course beyond its title. Each key is null when the course declares none.",
   "type": "object",
   "properties": {
     "_schema": {

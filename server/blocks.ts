@@ -18,7 +18,7 @@ export type Hook = { question: string; teaser: string; figure?: string };
 
 export type Block =
   | { type: "page"; id: string; title: string; subtitle: string; hook?: Hook; children: Block[] }
-  | { type: "section"; id: string; title: string; children: Block[] }
+  | { type: "section"; id: string; title: string; needs?: string[]; children: Block[] }
   | { type: "prose"; id: string; html: string }
   | { type: "card"; id: string; html: string }
   | { type: "quote"; id: string; html: string }
@@ -69,17 +69,34 @@ function parseHook(v: unknown, where: string): Hook {
 // A raw child is either a block or a reference to one by id.
 type Raw = { kind: "block"; block: Block } | { kind: "ref"; id: string };
 
-type Ctx = { out: Map<string, Block>; pending: Map<Block, Raw[]> };
+type Ctx = { out: Map<string, Block>; pending: Map<Block, Raw[]>; writtenIn: Map<string, string> };
 
-function parseRaw(v: unknown, where: string, ctx: Ctx): Raw {
-  const { out, pending } = ctx;
+/**
+ * A section's `needs` (RFC 14 §5.2): the ids of the concepts it cannot be understood without, which makes
+ * it a concept. Whether each names a concept is the learning path's check (server/learning-path.ts).
+ */
+function parseNeeds(v: unknown, at: string): string[] {
+  if (!Array.isArray(v)) throw new BlockError(`${at}: "needs" must be an array of concept ids`);
+  const seen = new Set<string>();
+  return v.map((need) => {
+    if (typeof need !== "string" || need.length === 0) throw new BlockError(`${at}: "needs" must hold concept ids, each a non-empty string`);
+    if (seen.has(need)) throw new BlockError(`${at}: "needs" names "${need}" twice`);
+    seen.add(need);
+    return need;
+  });
+}
+
+/** Parses one block written in the page or section `parent` (undefined for a lesson's root). */
+function parseRaw(v: unknown, where: string, ctx: Ctx, parent?: string): Raw {
+  const { out, pending, writtenIn } = ctx;
   if (!isObj(v)) throw new BlockError(`${where}: block must be an object`);
   if (typeof v.ref === "string") return { kind: "ref", id: v.ref };
   const id = str(v, "id", where);
   const at = `${where} > ${id}`;
-  const kids = () => arr(v, "children", at).map((c) => parseRaw(c, at, ctx));
+  const kids = () => arr(v, "children", at).map((c) => parseRaw(c, at, ctx, id));
   let block: Block;
   const type = str(v, "type", at);
+  if (v.needs !== undefined && type !== "section") throw new BlockError(`${at}: "needs" is only for a section: only a section can be a concept`);
   switch (type) {
     case "page":
       block = { type, id, title: str(v, "title", at), subtitle: str(v, "subtitle", at), children: [] };
@@ -88,6 +105,7 @@ function parseRaw(v: unknown, where: string, ctx: Ctx): Raw {
       break;
     case "section":
       block = { type, id, title: str(v, "title", at), children: [] };
+      if (v.needs !== undefined) block.needs = parseNeeds(v.needs, at);
       pending.set(block, kids());
       break;
     case "prose":
@@ -133,18 +151,26 @@ function parseRaw(v: unknown, where: string, ctx: Ctx): Raw {
   if (id.startsWith("school:")) throw new BlockError(`${at}: block id "${id}" is School's own: ids may not start "school:"`);
   if (out.has(id)) throw new BlockError(`${at}: duplicate block id`);
   out.set(id, block);
+  if (parent !== undefined) writtenIn.set(id, parent);
   return { kind: "block", block };
 }
 
-export type Library = { pages: Block[]; byId: Map<string, Block> };
+/**
+ * A course's lessons, loaded. `files[i]` is the file `pages[i]` came from, and `writtenIn` maps each
+ * block's id to the id of the page or section it is written in (not where a `ref` places it); a page
+ * has no entry.
+ */
+export type Library = { pages: Block[]; byId: Map<string, Block>; files: string[]; writtenIn: Map<string, string> };
 
 /** Load every `*.json` lesson in `dir` and resolve references. Throws BlockError on any problem. */
 export function loadLibrary(dir: string): Library {
   const pending = new Map<Block, Raw[]>(); // containers resolved after every file is parsed
   const byId = new Map<string, Block>();
   const pages: Block[] = [];
+  const files: string[] = [];
+  const writtenIn = new Map<string, string>();
   // A course with no lessons directory is a course with no lessons yet, not a broken one.
-  if (!existsSync(dir)) return { pages, byId };
+  if (!existsSync(dir)) return { pages, byId, files, writtenIn };
   for (const file of readdirSync(dir).filter((f) => f.endsWith(".json")).sort()) {
     let json: unknown;
     try {
@@ -152,9 +178,10 @@ export function loadLibrary(dir: string): Library {
     } catch (e) {
       throw new BlockError(`${file}: invalid JSON (${e instanceof Error ? e.message : String(e)})`);
     }
-    const raw = parseRaw(json, file, { out: byId, pending });
+    const raw = parseRaw(json, file, { out: byId, pending, writtenIn });
     if (raw.kind !== "block" || raw.block.type !== "page") throw new BlockError(`${file}: root must be a page block`);
     pages.push(raw.block);
+    files.push(file);
   }
   for (const [block, raws] of pending) {
     if (block.type !== "page" && block.type !== "section") continue;
@@ -166,7 +193,7 @@ export function loadLibrary(dir: string): Library {
     });
   }
   rejectCycles(pages);
-  return { pages, byId };
+  return { pages, byId, files, writtenIn };
 }
 
 const childrenOf = (b: Block): Block[] => (b.type === "page" || b.type === "section" ? b.children : []);
@@ -200,12 +227,15 @@ export type Load = { library: Library | null; error: BlockError | null };
  * A loader that falls back to the last lesson set that loaded cleanly from each directory
  * (RFC 1: the server "keeps serving the previous valid set if validation fails"). The error
  * is returned on every failing load, so a fallback never hides a broken set silently.
+ * `validate` holds a loaded set to the course's further rules (its learning path) and throws a
+ * BlockError to refuse it, just as a set the loader itself refuses.
  */
-export function lastValidLoader(): (dir: string) => Load {
+export function lastValidLoader(): (dir: string, validate?: (library: Library) => void) => Load {
   const last = new Map<string, Library>();
-  return (dir) => {
+  return (dir, validate) => {
     try {
       const library = loadLibrary(dir);
+      validate?.(library);
       last.set(dir, library);
       return { library, error: null };
     } catch (e) {
