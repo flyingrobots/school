@@ -17,11 +17,12 @@
 --   * ask, replaced only to name the kind 'ask' of a conversation it opens;
 --   * explain_more: the only way in for a request, granted to school_app;
 --   * lesson_conversations, replaced: it returns kind, and each turn's pitch and mastery;
---   * conversations_at, questions_at and replies_at: each row's time is one the read can show, from
---     year 1 to year 9999 UTC. school.iso makes NULL of an infinite time and five digits of a year
+--   * conversations_at, questions_at and replies_at: each new row's time is one the read can show,
+--     from year 1 to year 9999 UTC. school.iso makes NULL of an infinite time and five digits of a year
 --     after 9999, which the read refuses, and drops the era of a year before 1 (BC), so a row
 --     with such a time would break or misdate its lesson's conversations for good. 0017's ask and
---     record_reply took them too.
+--     record_reply took them too, and its rows cannot be deleted, so the three are NOT VALID: a
+--     record holding one still takes 0018, and that row reads as it did before.
 -- record_reply is unchanged: a reply to a request is stored under its id as a reply to a question
 -- is. ask's rules are unchanged, so it may follow an explanation up in its conversation (RFC 8
 -- step 8), with no passage, as any later question.
@@ -37,9 +38,9 @@ ALTER TABLE school.conversations ALTER COLUMN kind DROP DEFAULT;
 
 -- A time the read shows as an ISO instant (school.iso; timestamp in server/core/model.ts).
 ALTER TABLE school.conversations
-  ADD CONSTRAINT conversations_at CHECK (at >= '0001-01-01 00:00:00+00' AND at < '10000-01-01 00:00:00+00');
+  ADD CONSTRAINT conversations_at CHECK (at >= '0001-01-01 00:00:00+00' AND at < '10000-01-01 00:00:00+00') NOT VALID;
 ALTER TABLE school.replies
-  ADD CONSTRAINT replies_at CHECK (at >= '0001-01-01 00:00:00+00' AND at < '10000-01-01 00:00:00+00');
+  ADD CONSTRAINT replies_at CHECK (at >= '0001-01-01 00:00:00+00' AND at < '10000-01-01 00:00:00+00') NOT VALID;
 
 -- Internal, for questions_mastery: true when `r` is a MasteryRollup as server/core/model.ts reads it:
 -- an object with a string key, the counts quizzes, notStarted, settling, holding and faded as
@@ -79,7 +80,7 @@ ALTER TABLE school.questions
   -- the evidence seqs the scope's mastery cites.
   ADD COLUMN mastery jsonb CONSTRAINT questions_mastery CHECK (mastery IS NULL OR school.is_explain_mastery(mastery)),
   ADD CONSTRAINT questions_request CHECK ((text IS NULL) = (pitch IS NOT NULL) AND (pitch IS NULL) = (mastery IS NULL)),
-  ADD CONSTRAINT questions_at CHECK (at >= '0001-01-01 00:00:00+00' AND at < '10000-01-01 00:00:00+00');
+  ADD CONSTRAINT questions_at CHECK (at >= '0001-01-01 00:00:00+00' AND at < '10000-01-01 00:00:00+00') NOT VALID;
 
 -- ask(conversation_id, question_id, encounter_id, block_id, passage, text, at) -> status
 -- 0017's, word for word, but that a conversation it opens is of kind 'ask'. A later question may

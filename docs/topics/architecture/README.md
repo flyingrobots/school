@@ -508,11 +508,13 @@ with its `text` and no `pitch` or `mastery`, or an Explain more request, with no
 it was written for (`deeper`, `first`, `refresh` or `onward`, RFC 8 Table 4.2) and `mastery`, a
 JSON object holding the rollups of the block's scope, its lesson and its course and the `evidence`
 seqs the scope's mastery cites (`questions_request`, `questions_pitch`, `questions_mastery`).
-`questions_mastery` holds `mastery` to the shape the port reads (`ExplainMastery`), and
-`conversations_at`, `questions_at` and `replies_at` hold each row's time from year 1 to year 9999
-UTC, which `school.iso` shows as an ISO instant the port reads: it makes NULL of an infinite time,
-five digits of a later year, and drops the era of a year before 1 (BC), showing it as a later one. No mastery or time a
-table takes can stop its lesson's conversations from being read. Other rows still can:
+`questions_mastery` holds `mastery` to the shape the port reads (`ExplainMastery`).
+`conversations_at`, `questions_at` and `replies_at` hold each row stored from 0018 on to a time from
+year 1 to year 9999 UTC, the range `school.iso` shows as an ISO instant the port reads: it makes
+NULL of an infinite time and five digits of a later year, and drops the era of a year before 1
+(BC). They are `NOT VALID`, since 0017 stored any time and its rows cannot be deleted: a record
+holding such a row still takes 0018, and the row reads as it did before. So no mastery, and no time
+stored from 0018 on, can stop a lesson's conversations from being read. Other rows still can:
 `replies.sources` and `replies.usage` take shapes the read cannot parse (flyingrobots/school#456),
 and only `explain_more` and `ask` keep a request the first turn of an `explain` conversation, so the
 owner's direct `INSERT` of a request into an `ask` conversation is not refused. A
@@ -531,8 +533,9 @@ evidence, as a decision note's must be. A request only opens a conversation; a l
 kind `ask` of the conversations it opens. `explain_more` takes `ask`'s advisory locks in `ask`'s
 order, so it too refuses to run under anything but READ COMMITTED. The port checks before the call
 that the pitch is the one the scope's counts choose, and throws, answering no status, when it is
-not or the request is otherwise malformed; a direct call with a pitch, mastery or time the tables
-refuse raises too, storing nothing. Nothing calls `explainMore` yet; the route
+not or the request is otherwise malformed. A direct call that would store a pitch, mastery or time
+the tables refuse raises, storing nothing; a resend of a stored request still answers `duplicate`,
+and one whose conversation id is taken `rejected`, before anything is stored. Nothing calls `explainMore` yet; the route
 that will is RFC 8 step 3 (flyingrobots/school#250).
 
 **Figure 3. The learning record's tables**
