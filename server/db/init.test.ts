@@ -7,14 +7,15 @@ import { PGlite } from "@electric-sql/pglite";
 import { migrate, readMigrations } from "./migrate.ts";
 
 /** Every table of the record. Asserted equal to the schema's tables, so a new one cannot be missed. */
-const RECORD_TABLES = ["answers", "authoring_decisions", "authoring_drafts", "authoring_requests", "conversations", "course_installs", "course_removals", "course_trust_choices", "decision_notes", "encounters", "explanations", "exposures", "gradings", "questions", "replies", "snapshots", "time_zone_choices", "views"];
+const RECORD_TABLES = ["answers", "authoring_decisions", "authoring_drafts", "authoring_requests", "conversations", "course_installs", "course_removals", "course_trust_choices", "decision_notes", "encounters", "explanations", "exposures", "gradings", "questions", "replies", "snapshots", "teacher_keys", "teacher_tool_calls", "time_zone_choices", "views"];
 
 /** The functions `school_app` may execute, and nothing else. */
 const APP_FUNCTIONS = [
-  "ask", "choice_decision_notes", "choose_course_trust", "choose_time_zone", "course_authoring", "course_progress", "decide_draft", "due_review", "encounter_answers",
-  "encounter_decision_notes", "encounter_evidence", "encounter_explanations", "explain_more", "explanation", "install_course", "installed_courses", "last_studied", "latest_feedback",
-  "lesson_conversations", "lesson_progress", "mastery", "mastery_rollup", "open_encounter", "open_lesson_encounter", "record_decision_note", "record_draft", "record_exposure",
-  "record_grading", "record_lesson_help", "record_reply", "record_view", "remove_installed_course", "request_authoring", "save_explanation", "study_days", "submission_aid", "submit",
+  "ask", "ask_teacher", "choice_decision_notes", "choose_course_trust", "choose_time_zone", "course_authoring", "course_progress", "decide_draft", "due_review",
+  "encounter_answers", "encounter_decision_notes", "encounter_evidence", "encounter_explanations", "explain_more", "explanation", "install_course", "installed_courses",
+  "last_studied", "latest_feedback", "lesson_conversations", "lesson_progress", "mastery", "mastery_rollup", "open_encounter", "open_lesson_encounter",
+  "record_decision_note", "record_draft", "record_exposure", "record_grading", "record_lesson_help", "record_reply", "record_tool_call", "record_view",
+  "remove_installed_course", "request_authoring", "save_explanation", "study_days", "submission_aid", "submit", "teacher_conversations", "teacher_key_event",
   "time_zone",
 ];
 
@@ -104,6 +105,16 @@ async function populate(db: PGlite): Promise<{ encounter: string; submission: st
       [uuid(), question, e.id, at(14)])).rows[0]!.s).toBe("stored");
     expect((await db.query<{ s: string }>("SELECT school.record_reply($1, 'succeeded', 'Because.', $2, 'claude', NULL, NULL, NULL, $3) AS s",
       [question, "[]", at(15)])).rows[0]!.s).toBe("stored");
+    // A teacher turn opens its conversation, issues its key's hash, then records its exposure and
+    // itself; a tool call and a key event follow (RFC 11 §5.6).
+    const conversation = uuid();
+    const turn = uuid();
+    expect((await db.query<{ s: string }>("SELECT school.ask_teacher($1, $2, $3, NULL, $4, 'Can you help?', $5) AS s",
+      [conversation, turn, e.id, "d".repeat(64), at(16)])).rows[0]!.s).toBe("stored");
+    expect((await db.query<{ s: string }>("SELECT school.record_tool_call($1, $2, 1, 'read_notes', '{}', 'ok', '{}', 'claude', 3, $3) AS s",
+      [uuid(), turn, at(17)])).rows[0]!.s).toBe("stored");
+    expect((await db.query<{ s: string }>("SELECT school.teacher_key_event($1, $2, 'revoked', $3) AS s",
+      [conversation, "d".repeat(64), at(18)])).rows[0]!.s).toBe("stored");
     return { encounter: e.id, submission };
   });
 }
@@ -232,10 +243,11 @@ describe("acceptance", () => {
     // The snapshot and encounter take the open's at; each later write its own.
     expect(stored).toEqual({
       snapshots: [us(0)], encounters: [us(0)], answers: [us(1)], explanations: [us(2)],
-      gradings: [us(3)], views: [us(4)], exposures: [us(5), us(14)], decision_notes: [us(6)], time_zone_choices: [us(7)],
+      gradings: [us(3)], views: [us(4)], exposures: [us(5), us(14), us(16)], decision_notes: [us(6)], time_zone_choices: [us(7)],
       course_installs: [us(8)], course_trust_choices: [us(9)], authoring_requests: [us(10)], authoring_drafts: [us(11)], authoring_decisions: [us(12)],
       course_removals: [us(13)],
-      conversations: [us(14)], questions: [us(14)], replies: [us(15)],
+      conversations: [us(14), us(16)], questions: [us(14), us(16)], replies: [us(15)],
+      teacher_keys: [us(16), us(18)], teacher_tool_calls: [us(17)],
     });
   }, SLOW);
 
@@ -485,10 +497,12 @@ describe("functions", () => {
       UNION ALL SELECT 'answers', seq::int FROM school.answers UNION ALL SELECT 'explanations', seq::int FROM school.explanations
       UNION ALL SELECT 'gradings', seq::int FROM school.gradings UNION ALL SELECT 'views', seq::int FROM school.views
       UNION ALL SELECT 'exposures', seq::int FROM school.exposures UNION ALL SELECT 'conversations', seq::int FROM school.conversations
-      UNION ALL SELECT 'questions', seq::int FROM school.questions UNION ALL SELECT 'replies', seq::int FROM school.replies ORDER BY seq`)).rows);
-    // A question opens its conversation, then records its exposure, then itself (RFC 6 §5.2).
+      UNION ALL SELECT 'questions', seq::int FROM school.questions UNION ALL SELECT 'replies', seq::int FROM school.replies
+      UNION ALL SELECT 'teacher_keys', seq::int FROM school.teacher_keys UNION ALL SELECT 'teacher_tool_calls', seq::int FROM school.teacher_tool_calls ORDER BY seq`)).rows);
+    // A question opens its conversation, then records its exposure, then itself (RFC 6 §5.2); a
+    // teacher turn issues its key between the two (RFC 11 §5.6).
     expect(seqs.map((r) => r.t)).toEqual(["snapshots", "encounters", "answers", "explanations", "gradings", "views", "exposures",
-      "conversations", "exposures", "questions", "replies"]);
+      "conversations", "exposures", "questions", "replies", "conversations", "teacher_keys", "exposures", "questions", "teacher_tool_calls", "teacher_keys"]);
     expect(new Set(seqs.map((r) => r.seq)).size).toBe(seqs.length);
   }, SLOW);
 

@@ -274,5 +274,10 @@ export function postgresRecord(sql: Sql): LearningRecord {
 
     lessonConversations: async (course, lesson) =>
       (await rows("lesson_conversations", course, lesson)).map((row) => Talked.parse(row).conversation),
+
+    askTeacher: async () => { throw new Error("not implemented: askTeacher (flyingrobots/school#385)"); },
+    recordToolCall: async () => { throw new Error("not implemented: recordToolCall (flyingrobots/school#385)"); },
+    teacherKeyEvent: async () => { throw new Error("not implemented: teacherKeyEvent (flyingrobots/school#385)"); },
+    teacherConversations: async () => { throw new Error("not implemented: teacherConversations (flyingrobots/school#385)"); },
   };
 }

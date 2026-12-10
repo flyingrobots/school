@@ -3,9 +3,11 @@
 // It speaks only through the port; storage-level rules (append-only triggers, privileges) are
 // tested beside each adapter, since how they are enforced is the adapter's business.
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   ExposureKind, type AskQuestion, type AuthoringDecision, type AuthoringDraft, type AuthoringRequest, type Block, type CourseInstall, type DecisionNoteInput, type DueItem, type GradingRecord,
   type ExplainRequest, type InstalledCourse, type LessonHelp, type Mastery, type MasteryRollup, type ReplyRecord, type RecordedDecision, type RecordedDraft, type RecordedRequest,
+  type TeacherTurn, type ToolCallRecord,
 } from "../core/model.ts";
 import type { LearningRecord } from "../core/ports.ts";
 
@@ -1874,6 +1876,400 @@ export function learningRecordContract(name: string, make: () => Promise<Learnin
     const seqs = read.map((c) => c.seq);
     expect(seqs).toEqual([...seqs].sort((x, y) => x - y));
     expect(read.every((c) => c.questions.length === 1 && c.seq < c.questions[0]!.exposureSeq && c.questions[0]!.exposureSeq < c.questions[0]!.seq)).toBe(true);
+  });
+
+  // ---- Teacher conversations, their keys and tool calls (RFC 11 §5.4, §5.6; flyingrobots/school#385)
+  // A teacher conversation is about a whole lesson: no block, an optional passage. Each turn is stored
+  // with its own `ai-help` exposure in one write, before any model is asked, and the first turn also
+  // records the hash of the conversation's key. Oracle: RFC 11 §5.6 and Table 5.7 row 1 for the shape,
+  // flyingrobots/school#385 §2b and §2d for the statuses (as `school.ask`'s, RFC 6 Table 5.3), RFC 11
+  // Table 5.8 R1 (RFC 6 §5.1 unchanged) for the aid, and Figure 5.2 for a key's life.
+
+  const tc = (title: string, fn: (r: LearningRecord) => Promise<void>) => t(`teacher: ${title}`, fn);
+  const teacherPage = lesson("l1", [prose("p1"), quiz("q1"), quiz("q2"), explain]);
+  let minted = 0;
+  /** A key as the server would mint one: 32 bytes, base64url. Derived from a counter, so no test reads randomness. */
+  const mintKey = () => createHash("sha256").update(`teacher-key-${++minted}`).digest("base64url");
+  /** A key's SHA-256, as the record keeps it (RFC 11 Table 5.5). */
+  const sha256 = (key: string) => createHash("sha256").update(key).digest("hex");
+  const firstTurn = (encounterId: string, o: Partial<TeacherTurn> = {}): TeacherTurn => ({
+    conversationId: uuid(), questionId: uuid(), encounterId, passage: null, keySha256: sha256(mintKey()), text: "Can you help me with ring three?", ...o,
+  });
+  const nextTurn = (encounterId: string, conversationId: string, o: Partial<TeacherTurn> = {}): TeacherTurn => ({
+    conversationId, questionId: uuid(), encounterId, passage: null, keySha256: null, text: "And in the second lead?", ...o,
+  });
+  const toolCall = (questionId: string, ordinal: number, o: Partial<ToolCallRecord> = {}): ToolCallRecord => ({
+    callId: uuid(), questionId, ordinal, tool: "read_progress", arguments: { lesson: "l1" }, status: "ok",
+    result: { content: [{ type: "text", text: "q1: settling" }], isError: false }, agent: "claude", ms: 12, ...o,
+  });
+  /** A tool call as the read gives it back: what was stored, at its time and place in the record. */
+  const asCall = (x: ToolCallRecord, when: string) => {
+    const { questionId, ...stored } = x;
+    expect(questionId).toBeString();
+    return { ...stored, seq: expect.any(Number), at: when };
+  };
+  /** What the record holds for a lesson's teacher conversations, as turn ids per conversation. */
+  const teacherTurns = async (r: LearningRecord, lessonId = "l1") =>
+    (await r.teacherConversations("c", lessonId)).map((c) => c.turns.map((x) => x.questionId));
+
+  tc("golden: a conversation of two turns, each with its tool calls and reply, round-trips in seq order", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const first = firstTurn(e.id);
+    expect(await r.askTeacher(first, at(1))).toEqual({ status: "stored" });
+    const calls1 = [toolCall(first.questionId, 1), toolCall(first.questionId, 2, { tool: "read_course", arguments: {}, result: { outline: ["l1"] } })];
+    for (const [k, c] of calls1.entries()) expect(await r.recordToolCall(c, at(2 + k))).toEqual({ status: "stored" });
+    expect(await r.recordReply(answered(first.questionId, "Ring three makes thirds."), at(4))).toEqual({ status: "stored" });
+    const second = nextTurn(e.id, first.conversationId);
+    expect(await r.askTeacher(second, at(5))).toEqual({ status: "stored" });
+    const calls2 = [toolCall(second.questionId, 1, { tool: "read_notes", arguments: {}, status: "limit", result: { reason: "twelve calls this turn" }, agent: null, ms: 0 })];
+    expect(await r.recordToolCall(calls2[0]!, at(6))).toEqual({ status: "stored" });
+    expect(await r.recordReply(failedReply(second.questionId), at(7))).toEqual({ status: "stored" });
+    const exposures = await rowsOf(r, e.id, "exposure", null);
+    expect(exposures).toHaveLength(2);
+    const read = await r.teacherConversations("c", "l1");
+    expect(read).toEqual([{
+      conversationId: first.conversationId, passage: null, seq: expect.any(Number), at: at(1),
+      turns: [
+        { questionId: first.questionId, encounterId: e.id, text: first.text, seq: expect.any(Number), exposureSeq: exposures[0]!, at: at(1),
+          calls: calls1.map((c, k) => asCall(c, at(2 + k))), reply: asStored(answered(first.questionId, "Ring three makes thirds."), at(4)) },
+        { questionId: second.questionId, encounterId: e.id, text: second.text, seq: expect.any(Number), exposureSeq: exposures[1]!, at: at(5),
+          calls: calls2.map((c) => asCall(c, at(6))), reply: asStored(failedReply(second.questionId), at(7)) },
+      ],
+    }]);
+    // The record's order is the order things happened: the conversation, then for each turn its
+    // exposure, the turn, its calls and its reply.
+    const [c] = read;
+    const order = [c!.seq, ...c!.turns.flatMap((x) => [x.exposureSeq, x.seq, ...x.calls.map((k) => k.seq), x.reply!.seq])];
+    expect(order).toHaveLength(10);
+    expect(order).toEqual([...new Set(order)].sort((x, y) => x - y));
+  });
+
+  tc("a conversation may open with a passage the learner selected, or without one", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const withPassage = firstTurn(e.id, { passage: "the metal vibrates" });
+    const without = firstTurn(e.id);
+    expect(await r.askTeacher(withPassage, at(1))).toEqual({ status: "stored" });
+    expect(await r.askTeacher(without, at(2))).toEqual({ status: "stored" });
+    expect((await r.teacherConversations("c", "l1")).map((c) => [c.conversationId, c.passage]))
+      .toEqual([[withPassage.conversationId, "the metal vibrates"], [without.conversationId, null]]);
+  });
+
+  tc("teacher conversations are not among a lesson's ask and explain conversations, nor those among its teacher conversations", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const asked = opening(e.id);
+    expect(await r.ask(asked, at(1))).toEqual({ status: "stored" });
+    const first = firstTurn(e.id);
+    expect(await r.askTeacher(first, at(2))).toEqual({ status: "stored" });
+    expect((await r.lessonConversations("c", "l1")).map((c) => c.conversationId)).toEqual([asked.conversationId]);
+    expect((await r.teacherConversations("c", "l1")).map((c) => c.conversationId)).toEqual([first.conversationId]);
+  });
+
+  tc("a block id given for a teacher conversation is rejected: ask cannot continue one, with a block and passage or without", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const first = firstTurn(e.id);
+    await r.askTeacher(first, at(1));
+    expect(await r.ask({ ...followUp(e.id, first.conversationId), blockId: "p1", passage: "the metal vibrates" }, at(2))).toEqual({ status: "rejected" });
+    expect(await r.ask(followUp(e.id, first.conversationId), at(3))).toEqual({ status: "rejected" });
+    expect(await teacherTurns(r)).toEqual([[first.questionId]]);
+    expect(await r.lessonConversations("c", "l1")).toEqual([]);
+    expect(await rowsOf(r, e.id, "exposure", null)).toHaveLength(1);
+  });
+
+  tc("a teacher turn cannot continue an ask or explain conversation: it is rejected and stores nothing", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const asked = opening(e.id);
+    await r.ask(asked, at(1));
+    const explained: ExplainRequest = {
+      conversationId: uuid(), requestId: uuid(), encounterId: e.id, blockId: "p1", pitch: "first",
+      mastery: { scope: rolled("scope"), lesson: rolled("lesson"), course: rolled("course"), evidence: [] },
+    };
+    expect(await r.explainMore(explained, at(2))).toEqual({ status: "stored" });
+    for (const conversationId of [asked.conversationId, explained.conversationId]) {
+      expect(await r.askTeacher(nextTurn(e.id, conversationId), at(3)), `later turn in ${conversationId}`).toEqual({ status: "rejected" });
+      expect(await r.askTeacher(firstTurn(e.id, { conversationId }), at(4)), `first turn in ${conversationId}`).toEqual({ status: "rejected" });
+    }
+    expect(await r.teacherConversations("c", "l1")).toEqual([]);
+    expect((await r.lessonConversations("c", "l1")).map((c) => c.questions.length)).toEqual([1, 1]);
+    expect(await rowsOf(r, e.id, "exposure", null)).toHaveLength(2);
+  });
+
+  tc("a turn's ai-help exposure has a smaller seq than the turn and than any later answer, which is aided; an earlier answer is not", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const before = uuid();
+    await r.submit({ submissionId: before, encounterId: e.id, blockId: "q1", choiceId: "wrong", ms: 1 }, at(1));
+    const first = firstTurn(e.id);
+    expect(await r.askTeacher(first, at(2))).toEqual({ status: "stored" });
+    const after = [uuid(), uuid()];
+    await r.submit({ submissionId: after[0]!, encounterId: e.id, blockId: "q1", choiceId: "right", ms: 1 }, at(3));
+    await r.submit({ submissionId: after[1]!, encounterId: e.id, blockId: "q2", choiceId: "right", ms: 1 }, at(4));
+    const said = uuid();
+    await r.saveExplanation({ submissionId: said, encounterId: e.id, blockId: "e1", text: "Because.", ms: 1 }, at(5));
+    const [exposureSeq] = await rowsOf(r, e.id, "exposure", null);
+    const [turn] = (await r.teacherConversations("c", "l1"))[0]!.turns;
+    expect([turn!.exposureSeq, exposureSeq! < turn!.seq]).toEqual([exposureSeq!, true]);
+    const later = [...await rowsOf(r, e.id, "answer", "q1"), ...await rowsOf(r, e.id, "answer", "q2"), ...await rowsOf(r, e.id, "explanation", "e1")].slice(1);
+    expect(later).toHaveLength(3);
+    expect(later.every((seq) => exposureSeq! < seq)).toBe(true);
+    expect([await r.aid(before), await r.aid(after[0]!), await r.aid(after[1]!), await r.aid(said)])
+      .toEqual(["no-recorded-aid", "aided", "aided", "aided"]);
+  });
+
+  tc("a turn is stored once: a resend is a duplicate, whatever its time, and stores no second exposure", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const first = firstTurn(e.id, { passage: "the metal vibrates" });
+    expect(await r.askTeacher(first, at(1))).toEqual({ status: "stored" });
+    const second = nextTurn(e.id, first.conversationId);
+    expect(await r.askTeacher(second, at(2))).toEqual({ status: "stored" });
+    for (let i = 0; i < 3; i++) {
+      expect(await r.askTeacher(first, at(3 + i)), `first, resend ${i}`).toEqual({ status: "duplicate" });
+      expect(await r.askTeacher(second, at(3 + i)), `second, resend ${i}`).toEqual({ status: "duplicate" });
+    }
+    const [c] = await r.teacherConversations("c", "l1");
+    expect(c!.turns.map((x) => [x.questionId, x.at])).toEqual([[first.questionId, at(1)], [second.questionId, at(2)]]);
+    expect(await rowsOf(r, e.id, "exposure", null)).toHaveLength(2);
+  });
+
+  tc("a turn id holding another turn or a question is a conflict; the first stands and nothing more is stored", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const other = await r.openEncounter({ course: "c", lesson: "l1", page: teacherPage, now: at(10 * RESUME_WINDOW_MS), aidTracking: 1 });
+    expect(other.id).not.toBe(e.id);
+    const first = firstTurn(e.id);
+    await r.askTeacher(first, at(1));
+    const second = nextTurn(e.id, first.conversationId);
+    await r.askTeacher(second, at(2));
+    const asked = opening(e.id);
+    await r.ask(asked, at(3));
+    for (const changed of [
+      { ...first, text: "Something else?" }, { ...first, encounterId: other.id }, { ...first, conversationId: uuid() },
+      { ...first, passage: "the metal vibrates" }, { ...first, keySha256: sha256(mintKey()) }, { ...first, keySha256: null },
+      { ...second, text: "Something else?" }, { ...second, passage: "the metal vibrates" }, { ...second, keySha256: sha256(mintKey()) },
+      firstTurn(e.id, { questionId: asked.questionId }), // a question about a passage holds this id
+    ]) expect(await r.askTeacher(changed, at(4)), JSON.stringify(changed).slice(0, 160)).toEqual({ status: "conflict" });
+    // A question about a passage, or an explain request, under a turn's id is a conflict too.
+    expect(await r.ask(opening(e.id, { questionId: first.questionId }), at(5))).toEqual({ status: "conflict" });
+    expect(await r.ask({ ...followUp(e.id, first.conversationId, second.text), questionId: second.questionId }, at(6))).toEqual({ status: "conflict" });
+    expect(await r.explainMore({
+      conversationId: uuid(), requestId: first.questionId, encounterId: e.id, blockId: "p1", pitch: "first",
+      mastery: { scope: rolled("scope"), lesson: rolled("lesson"), course: rolled("course"), evidence: [] },
+    }, at(7))).toEqual({ status: "conflict" });
+    expect(await teacherTurns(r)).toEqual([[first.questionId, second.questionId]]);
+    expect((await r.lessonConversations("c", "l1")).map((c) => c.questions.map((x) => x.questionId))).toEqual([[asked.questionId]]);
+    expect(await rowsOf(r, e.id, "exposure", null)).toHaveLength(3);
+    expect((await r.encounterEvidence(other.id)).map((x) => x.kind)).toEqual(["encounter"]);
+  });
+
+  tc("a turn in an untracked or unknown encounter is rejected, and stores no conversation, key or exposure", async (r) => {
+    const untracked = await r.openEncounter({ course: "c", lesson: "l1", page: teacherPage, now: at(0), aidTracking: null });
+    expect(await r.askTeacher(firstTurn(untracked.id), at(1))).toEqual({ status: "rejected" });
+    expect(await r.askTeacher(firstTurn(uuid()), at(2))).toEqual({ status: "rejected" });
+    const e = await tracked(r, teacherPage, at(10 * RESUME_WINDOW_MS));
+    const first = firstTurn(e.id);
+    expect(await r.askTeacher(first, at(10 * RESUME_WINDOW_MS + 1))).toEqual({ status: "stored" });
+    expect(await r.askTeacher(nextTurn(untracked.id, first.conversationId), at(10 * RESUME_WINDOW_MS + 2))).toEqual({ status: "rejected" });
+    expect(await r.askTeacher(nextTurn(uuid(), first.conversationId), at(10 * RESUME_WINDOW_MS + 3))).toEqual({ status: "rejected" });
+    expect(await teacherTurns(r)).toEqual([[first.questionId]]);
+    expect(await rowsOf(r, untracked.id, "exposure", null)).toEqual([]);
+    expect(await rowsOf(r, e.id, "exposure", null)).toHaveLength(1);
+  });
+
+  tc("the first turn needs a key hash not yet issued; a later turn gives neither a passage nor a key hash, or it is rejected", async (r) => {
+    const e = await tracked(r, teacherPage);
+    expect(await r.askTeacher(firstTurn(e.id, { keySha256: null }), at(1))).toEqual({ status: "rejected" });
+    const first = firstTurn(e.id);
+    expect(await r.askTeacher(first, at(2))).toEqual({ status: "stored" });
+    expect(await r.askTeacher(firstTurn(e.id, { keySha256: first.keySha256 }), at(3))).toEqual({ status: "rejected" });
+    expect(await r.askTeacher(nextTurn(e.id, first.conversationId, { passage: "the metal vibrates" }), at(4))).toEqual({ status: "rejected" });
+    expect(await r.askTeacher(nextTurn(e.id, first.conversationId, { keySha256: sha256(mintKey()) }), at(5))).toEqual({ status: "rejected" });
+    expect(await r.askTeacher(nextTurn(e.id, first.conversationId, { keySha256: first.keySha256 }), at(6))).toEqual({ status: "rejected" });
+    expect(await teacherTurns(r)).toEqual([[first.questionId]]);
+    expect(await rowsOf(r, e.id, "exposure", null)).toHaveLength(1);
+  });
+
+  tc("a later turn in an encounter of another lesson is rejected; one in a later encounter of the same lesson is stored", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const first = firstTurn(e.id);
+    await r.askTeacher(first, at(1));
+    const elsewhere = await r.openEncounter({ course: "c", lesson: "l2", page: lesson("l2", [quiz("q1")]), now: at(2), aidTracking: 1 });
+    expect(await r.askTeacher(nextTurn(elsewhere.id, first.conversationId), at(3))).toEqual({ status: "rejected" });
+    const later = await tracked(r, teacherPage, at(10 * RESUME_WINDOW_MS));
+    expect(later.id).not.toBe(e.id);
+    const next = nextTurn(later.id, first.conversationId);
+    expect(await r.askTeacher(next, at(10 * RESUME_WINDOW_MS + 1))).toEqual({ status: "stored" });
+    const [c] = await r.teacherConversations("c", "l1");
+    expect(c!.turns.map((x) => [x.questionId, x.encounterId])).toEqual([[first.questionId, e.id], [next.questionId, later.id]]);
+    expect(await r.teacherConversations("c", "l2")).toEqual([]);
+    expect(await rowsOf(r, elsewhere.id, "exposure", null)).toEqual([]);
+  });
+
+  tc("a malformed turn is refused, and stores neither it nor an exposure", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const plain = mintKey();
+    const q = firstTurn(e.id);
+    for (const bad of [
+      { ...q, text: "" }, { ...q, text: "   " }, { ...q, text: "x".repeat(4001) }, { ...q, passage: "" }, { ...q, passage: "x".repeat(2001) },
+      { ...q, keySha256: plain }, { ...q, keySha256: sha256(plain).toUpperCase() }, { ...q, keySha256: sha256(plain).slice(1) },
+      { ...q, questionId: "not-a-uuid" }, { ...q, encounterId: "" },
+    ]) await expect(r.askTeacher(bad, at(1)), JSON.stringify(bad).slice(0, 160)).rejects.toThrow();
+    expect(await r.teacherConversations("c", "l1")).toEqual([]);
+    expect(await rowsOf(r, e.id, "exposure", null)).toEqual([]);
+  });
+
+  tc("a tool call names an existing teacher turn: one for an unknown turn or a question about a passage is rejected and stores nothing", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const asked = opening(e.id);
+    await r.ask(asked, at(1));
+    const first = firstTurn(e.id);
+    await r.askTeacher(first, at(2));
+    expect(await r.recordToolCall(toolCall(uuid(), 1), at(3))).toEqual({ status: "rejected" });
+    expect(await r.recordToolCall(toolCall(asked.questionId, 1), at(4))).toEqual({ status: "rejected" });
+    expect((await r.teacherConversations("c", "l1"))[0]!.turns[0]!.calls).toEqual([]);
+    const c = toolCall(first.questionId, 1);
+    expect(await r.recordToolCall(c, at(5))).toEqual({ status: "stored" });
+    expect((await r.teacherConversations("c", "l1"))[0]!.turns[0]!.calls).toEqual([asCall(c, at(5))]);
+  });
+
+  tc("a tool call is stored once: a resend is a duplicate, the same id with anything changed a conflict, and another call with its ordinal is rejected", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const first = firstTurn(e.id);
+    await r.askTeacher(first, at(1));
+    const second = nextTurn(e.id, first.conversationId);
+    await r.askTeacher(second, at(2));
+    const c = toolCall(first.questionId, 1);
+    expect(await r.recordToolCall(c, at(3))).toEqual({ status: "stored" });
+    for (let i = 0; i < 3; i++) expect(await r.recordToolCall(c, at(4 + i)), `resend ${i}`).toEqual({ status: "duplicate" });
+    for (const changed of [
+      { ...c, questionId: second.questionId }, { ...c, ordinal: 2 }, { ...c, tool: "read_course" as const }, { ...c, arguments: {} },
+      { ...c, status: "refused" as const }, { ...c, result: {} }, { ...c, agent: null }, { ...c, agent: "codex" }, { ...c, ms: 13 },
+    ]) expect(await r.recordToolCall(changed, at(7)), JSON.stringify(changed).slice(0, 160)).toEqual({ status: "conflict" });
+    expect(await r.recordToolCall(toolCall(first.questionId, 1), at(8))).toEqual({ status: "rejected" });
+    // The ordinal is per turn: the second turn's first call is stored.
+    const d = toolCall(second.questionId, 1);
+    expect(await r.recordToolCall(d, at(9))).toEqual({ status: "stored" });
+    const [conversation] = await r.teacherConversations("c", "l1");
+    expect(conversation!.turns.map((x) => x.calls)).toEqual([[asCall(c, at(3))], [asCall(d, at(9))]]);
+  });
+
+  tc("a malformed tool call is refused, and stores nothing", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const first = firstTurn(e.id);
+    await r.askTeacher(first, at(1));
+    const c = toolCall(first.questionId, 1);
+    for (const bad of [
+      { ...c, ordinal: 0 }, { ...c, ordinal: 1.5 }, { ...c, ordinal: 2 ** 31 }, { ...c, tool: "read_files" }, { ...c, status: "stopped" },
+      { ...c, arguments: [] }, { ...c, arguments: "lesson" }, { ...c, result: null }, { ...c, result: [1] }, { ...c, agent: "" },
+      { ...c, ms: -1 }, { ...c, ms: 0.5 }, { ...c, callId: "not-a-uuid" },
+    ] as ToolCallRecord[]) await expect(r.recordToolCall(bad, at(2)), JSON.stringify(bad).slice(0, 160)).rejects.toThrow();
+    expect((await r.teacherConversations("c", "l1"))[0]!.turns[0]!.calls).toEqual([]);
+  });
+
+  tc("a lesson's teacher conversations, their turns and each turn's calls are read in seq order, with each reply under its turn whatever order they came in, and no other lesson's", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const a = firstTurn(e.id);
+    await r.askTeacher(a, at(1));
+    const b = firstTurn(e.id, { passage: "the metal vibrates" });
+    await r.askTeacher(b, at(2));
+    const a2 = nextTurn(e.id, a.conversationId);
+    await r.askTeacher(a2, at(3));
+    // Calls in another order than their ordinals: the read follows the record, by seq.
+    const late = toolCall(a.questionId, 2, { tool: "read_course", arguments: {} });
+    const early = toolCall(a.questionId, 1);
+    await r.recordToolCall(late, at(4));
+    await r.recordToolCall(early, at(5));
+    await r.recordReply(answered(a2.questionId, "Second."), at(6));
+    await r.recordReply(answered(a.questionId, "First."), at(7));
+    const elsewhere = await r.openEncounter({ course: "c", lesson: "l2", page: lesson("l2", [quiz("q1")]), now: at(8), aidTracking: 1 });
+    await r.askTeacher(firstTurn(elsewhere.id), at(9));
+    const read = await r.teacherConversations("c", "l1");
+    expect(read.map((c) => c.conversationId)).toEqual([a.conversationId, b.conversationId]);
+    expect(read.map((c) => c.turns.map((x) => [x.questionId, x.reply?.text ?? null])))
+      .toEqual([[[a.questionId, "First."], [a2.questionId, "Second."]], [[b.questionId, null]]]);
+    expect(read[0]!.turns[0]!.calls.map((x) => x.callId)).toEqual([late.callId, early.callId]);
+    const seqs = read.flatMap((c) => [c.seq, ...c.turns.map((x) => x.seq)]);
+    expect(read.map((c) => c.seq)).toEqual(read.map((c) => c.seq).sort((x, y) => x - y));
+    expect(read[0]!.turns.map((x) => x.seq)).toEqual(read[0]!.turns.map((x) => x.seq).sort((x, y) => x - y));
+    expect(seqs).toHaveLength(5);
+    expect((await r.teacherConversations("c", "l2")).map((c) => c.turns.length)).toEqual([1]);
+    expect(await r.teacherConversations("d", "l1")).toEqual([]);
+  });
+
+  tc("a key event for an unknown conversation, or for one that is not a teacher conversation, is rejected", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const asked = opening(e.id);
+    await r.ask(asked, at(1));
+    for (const event of ["issued", "revoked", "expired"] as const) {
+      expect(await r.teacherKeyEvent({ conversationId: uuid(), keySha256: sha256(mintKey()), event }, at(2)), `unknown, ${event}`).toEqual({ status: "rejected" });
+      expect(await r.teacherKeyEvent({ conversationId: asked.conversationId, keySha256: sha256(mintKey()), event }, at(3)), `ask, ${event}`)
+        .toEqual({ status: "rejected" });
+    }
+  });
+
+  tc("a key ends once: its first revocation is stored, a resend a duplicate, and an expiry after it a conflict; ending a key not issued to the conversation is rejected", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const first = firstTurn(e.id);
+    await r.askTeacher(first, at(1));
+    const other = firstTurn(e.id);
+    await r.askTeacher(other, at(2));
+    const key = first.keySha256!;
+    // The first turn issued the key: issuing it again is a duplicate.
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: key, event: "issued" }, at(3))).toEqual({ status: "duplicate" });
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: sha256(mintKey()), event: "revoked" }, at(4))).toEqual({ status: "rejected" });
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: other.keySha256!, event: "revoked" }, at(5))).toEqual({ status: "rejected" });
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: key, event: "revoked" }, at(6))).toEqual({ status: "stored" });
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: key, event: "revoked" }, at(7))).toEqual({ status: "duplicate" });
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: key, event: "expired" }, at(8))).toEqual({ status: "conflict" });
+    expect(await r.teacherKeyEvent({ conversationId: other.conversationId, keySha256: other.keySha256!, event: "expired" }, at(9))).toEqual({ status: "stored" });
+    expect(await r.teacherKeyEvent({ conversationId: other.conversationId, keySha256: other.keySha256!, event: "revoked" }, at(10))).toEqual({ status: "conflict" });
+  });
+
+  tc("a conversation is issued a new key only once its last has ended, and a hash issued to another conversation is a conflict", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const first = firstTurn(e.id);
+    await r.askTeacher(first, at(1));
+    const other = firstTurn(e.id);
+    await r.askTeacher(other, at(2));
+    const fresh = sha256(mintKey());
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: fresh, event: "issued" }, at(3))).toEqual({ status: "rejected" });
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: first.keySha256!, event: "expired" }, at(4))).toEqual({ status: "stored" });
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: other.keySha256!, event: "issued" }, at(5))).toEqual({ status: "conflict" });
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: fresh, event: "issued" }, at(6))).toEqual({ status: "stored" });
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: fresh, event: "issued" }, at(7))).toEqual({ status: "duplicate" });
+    expect(await r.teacherKeyEvent({ conversationId: other.conversationId, keySha256: fresh, event: "issued" }, at(8))).toEqual({ status: "conflict" });
+    // An ended key's issue resent is a duplicate: it stores nothing, and the key stays ended.
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: first.keySha256!, event: "issued" }, at(9))).toEqual({ status: "duplicate" });
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: fresh, event: "revoked" }, at(10))).toEqual({ status: "stored" });
+  });
+
+  tc("a malformed key event is refused: a plain key is never sent to the record", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const first = firstTurn(e.id);
+    await r.askTeacher(first, at(1));
+    const plain = mintKey();
+    for (const bad of [
+      { conversationId: first.conversationId, keySha256: plain, event: "revoked" },
+      { conversationId: first.conversationId, keySha256: first.keySha256!.toUpperCase(), event: "revoked" },
+      { conversationId: first.conversationId, keySha256: first.keySha256!, event: "lost" },
+      { conversationId: "not-a-uuid", keySha256: first.keySha256!, event: "revoked" },
+    ] as Parameters<LearningRecord["teacherKeyEvent"]>[0][]) await expect(r.teacherKeyEvent(bad, at(2)), JSON.stringify(bad)).rejects.toThrow();
+    expect(await r.teacherKeyEvent({ conversationId: first.conversationId, keySha256: first.keySha256!, event: "revoked" }, at(3))).toEqual({ status: "stored" });
+  });
+
+  // Stress: many turns at once on one conversation (flyingrobots/school#385, 2e). Oracle: RFC 11
+  // Table 5.8 R1 and RFC 6 §5.1: one order, in which each turn's exposure comes just before it, so no
+  // other turn falls between a turn and its exposure. The proof that the calls overlap is the race in
+  // bunsql.concurrency.test.ts.
+  tc("many turns at once on one conversation are each stored once, and agree on one order: each turn's exposure just before it", async (r) => {
+    const e = await tracked(r, teacherPage);
+    const first = firstTurn(e.id);
+    await r.askTeacher(first, at(0));
+    const all = Array.from({ length: 12 }, (_, k) => nextTurn(e.id, first.conversationId, { text: `Turn ${k + 1}?` }));
+    const told = await Promise.all([...all, ...all.slice(0, 4)].map((x, k) => r.askTeacher(x, at(1 + k))));
+    expect(told.filter((x) => x.status === "stored")).toHaveLength(12);
+    expect(told.filter((x) => x.status === "duplicate")).toHaveLength(4);
+    const [c] = await r.teacherConversations("c", "l1");
+    expect(c!.turns.map((x) => x.questionId).sort()).toEqual([first, ...all].map((x) => x.questionId).sort());
+    const order = c!.turns.flatMap((x) => [x.exposureSeq, x.seq]);
+    expect(order).toEqual([...order].sort((x, y) => x - y));
+    expect(await rowsOf(r, e.id, "exposure", null)).toEqual(c!.turns.map((x) => x.exposureSeq));
   });
 
   // ---- Installed courses (RFC 7 §7; flyingrobots/school#232) ----------------------------------

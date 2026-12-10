@@ -588,6 +588,123 @@ export const Conversation = z.discriminatedUnion("kind", [
 ]);
 export type Conversation = z.infer<typeof Conversation>;
 
+// ---- Teacher conversations, their keys and tool calls (RFC 11 §5.4, §5.6; flyingrobots/school#385)
+
+/**
+ * A conversation key's SHA-256, as 64 lower-case hex digits. The server mints the key and the record
+ * keeps only this hash (RFC 11 Table 5.5), so a key that is not a hash is refused here and by the table.
+ */
+export const KeySha256 = z.string().regex(/^[0-9a-f]{64}$/);
+
+/**
+ * One turn of a teacher conversation, to store before any model is asked (RFC 11 §5.1). A teacher
+ * conversation is about a whole lesson: it has no block, and its passage is optional. The first turn
+ * opens it, with the passage the learner selected or null, and `keySha256`, the hash of the
+ * conversation's key; every later turn carries neither, since they are the conversation's.
+ * `conversationId` and `questionId` are the caller's, so a resend is stored once.
+ */
+export const TeacherTurn = z.object({
+  conversationId: uuid,
+  questionId: uuid,
+  encounterId: uuid,
+  passage: z.string().min(1).max(PASSAGE_MAX).nullable(),
+  keySha256: KeySha256.nullable(),
+  text: z.string().trim().min(1).max(QUESTION_MAX),
+});
+export type TeacherTurn = z.infer<typeof TeacherTurn>;
+
+/**
+ * `stored`: the turn and its `ai-help` exposure, and on a first turn the conversation and its key's
+ * hash, in one write. `duplicate`: this id already holds this same turn. `conflict`: it holds another
+ * turn or a question; the first stands. `rejected`: nothing stored, because the encounter does not
+ * exist or does not track aid; or the conversation is new and the turn gives no key hash, or one
+ * already issued; or the conversation exists and the turn gives a passage or a key hash, the
+ * conversation is not a teacher one, or the encounter is of another lesson.
+ */
+export const TeacherTurnResult = z.object({ status: z.enum(["stored", "duplicate", "conflict", "rejected"]) });
+export type TeacherTurnResult = z.infer<typeof TeacherTurnResult>;
+
+/** The teacher's tools (RFC 11 Table 5.3). */
+export const TeacherTool = z.enum(["read_course", "read_progress", "read_notes", "write_note", "web_search", "propose_lesson_change"]);
+export type TeacherTool = z.infer<typeof TeacherTool>;
+
+/**
+ * How a tool call ended (RFC 11 §5.3): `ok`, answered; `refused`, by the key or scope check;
+ * `limit`, over one of Table 5.4's limits; `failed`, the tool itself could not answer.
+ */
+export const ToolCallStatus = z.enum(["ok", "refused", "limit", "failed"]);
+export type ToolCallStatus = z.infer<typeof ToolCallStatus>;
+
+/** A JSON object, as a tool call's arguments and result are. */
+const JsonObject = z.record(z.string(), z.json());
+/** A positive int4, as a call's ordinal is stored. */
+const ordinal = z.int().min(1).max(2_147_483_647);
+
+const toolCallFields = {
+  callId: uuid,
+  ordinal,
+  tool: TeacherTool,
+  /** What the agent sent, and what the tool answered or the reason it refused. */
+  arguments: JsonObject,
+  status: ToolCallStatus,
+  result: JsonObject,
+  /** The agent that made the call, as the bridge names it, when known. */
+  agent: z.string().min(1).nullable(),
+  ms: z.int().min(0).max(2_147_483_647),
+};
+
+/**
+ * One tool call of a teacher turn, to store as it is answered, refused or not (RFC 11 Table 5.5).
+ * `questionId` names the turn; `ordinal` is the call's place among the turn's calls, from 1.
+ */
+export const ToolCallRecord = z.object({ ...toolCallFields, questionId: uuid });
+export type ToolCallRecord = z.infer<typeof ToolCallRecord>;
+
+/**
+ * `stored`: the call. `duplicate`: this call id already holds this same call. `conflict`: it holds
+ * another; the first stands. `rejected`: nothing stored, because there is no such turn, the turn is
+ * not of a teacher conversation, or another call of the turn already has this ordinal.
+ */
+export const ToolCallResult = z.object({ status: z.enum(["stored", "duplicate", "conflict", "rejected"]) });
+export type ToolCallResult = z.infer<typeof ToolCallResult>;
+
+/** A conversation key's life (RFC 11 Figure 5.2): issued, then at most one of revoked or expired. */
+export const KeyEvent = z.enum(["issued", "revoked", "expired"]);
+export type KeyEvent = z.infer<typeof KeyEvent>;
+
+/**
+ * A key event of a teacher conversation, by its key's hash. The first key is issued by the first
+ * turn; `issued` here gives a conversation a new key once its last one has ended (RFC 11 Table 5.5,
+ * Expiry).
+ */
+export const TeacherKeyEvent = z.object({ conversationId: uuid, keySha256: KeySha256, event: KeyEvent });
+export type TeacherKeyEvent = z.infer<typeof TeacherKeyEvent>;
+
+/**
+ * `stored`: the event. `duplicate`: the key already had this event in this conversation.
+ * `conflict`: the hash is issued to another conversation, or the key already ended the other way.
+ * `rejected`: nothing stored, because there is no such teacher conversation; or the event ends a key
+ * the conversation was never issued; or it issues a key while the conversation's last one is live.
+ */
+export const TeacherKeyResult = z.object({ status: z.enum(["stored", "duplicate", "conflict", "rejected"]) });
+export type TeacherKeyResult = z.infer<typeof TeacherKeyResult>;
+
+/** A tool call as stored, with its place in the record's order. */
+export const TeacherToolCall = z.object({ ...toolCallFields, callId: z.string(), seq: Seq, at: timestamp });
+export type TeacherToolCall = z.infer<typeof TeacherToolCall>;
+
+/** A teacher turn as stored: its text, its encounter, its own `ai-help` exposure, its calls in `seq` order, and its reply or null. */
+export const TeacherConversationTurn = z.object({
+  ...turnFields, text: z.string(), calls: z.array(TeacherToolCall),
+});
+export type TeacherConversationTurn = z.infer<typeof TeacherConversationTurn>;
+
+/** A teacher conversation as stored: about a whole lesson, with no block, the passage or null, and its turns in `seq` order. */
+export const TeacherConversation = z.object({
+  conversationId: z.string(), passage: z.string().nullable(), seq: Seq, at: timestamp, turns: z.array(TeacherConversationTurn),
+});
+export type TeacherConversation = z.infer<typeof TeacherConversation>;
+
 // ---- Authoring (RFC 9 §5.5; flyingrobots/school#258) ---------------------------------------------
 
 /** The most characters (Unicode code points, as Postgres counts them) an authoring request's text may hold. */
