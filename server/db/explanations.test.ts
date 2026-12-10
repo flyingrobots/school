@@ -129,6 +129,29 @@ test("explain_more refuses to run under REPEATABLE READ, and stores nothing", as
   expect(await counts(db)).toEqual({ conversations: 0, questions: 0, exposures: 0 });
 });
 
+// Baker Street blind pass of flyingrobots/school#454, M-F-1: 0017's ask stored any time, and the
+// tables refuse delete, so a record holding one the read cannot show must still take 0018; only new
+// rows are held to conversations_at, questions_at and replies_at.
+test("0018 applies over a record whose 0017 rows hold a time the read cannot show, and refuses such a time after it", async () => {
+  const before = mkdtempSync(join(tmpdir(), "school-0017-"));
+  dirs.push(before);
+  const shipped = readdirSync(MIGRATIONS).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort();
+  for (const f of shipped.filter((f) => f < "0018")) copyFileSync(join(MIGRATIONS, f), join(before, f));
+  const db = new PGlite();
+  opened.push(db);
+  await migrate(db, before);
+  const e = await tracked(db);
+  const ask = (t: string) => as(db, "school_app", async () => (await db.query<{ s: string }>(
+    "SELECT school.ask($1, $2, $3, 'p1', 'the metal vibrates', 'Why?', $4) AS s", [uuid(), uuid(), e, t])).rows[0]!.s);
+  for (const t of ["infinity", "10000-01-01T00:00:00.000Z", "0001-12-31 23:59:59+00 BC"]) expect(await ask(t)).toBe("stored");
+  const file = shipped.find((f) => f.startsWith("0018_"));
+  copyFileSync(join(MIGRATIONS, file!), join(before, file!));
+  expect(await migrate(db, before)).toEqual({ applied: [18] });
+  await expect(ask("infinity")).rejects.toThrow("conversations_at");
+  expect(await ask(at(2))).toBe("stored");
+  expect((await counts(db)).conversations).toBe(4);
+});
+
 test("an ask conversation opened before 0018 reads back as kind ask", async () => {
   const before = mkdtempSync(join(tmpdir(), "school-0017-"));
   dirs.push(before);
