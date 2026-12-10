@@ -300,8 +300,8 @@ describe("POST /api/ask", () => {
       school: {
         ask: async () => ({ status: "stored" }),
         recordReply: async (r) => { stored(r); return { status: "stored" }; },
-        lessonConversations: async () => [{ conversationId, blockId: "p1", passage: "Nothing stops a planet", seq: 1, at,
-          questions: [{ questionId, encounterId, text: "[gone] And after?", seq: 3, exposureSeq: 2, at, reply: null }] }],
+        lessonConversations: async () => [{ kind: "ask", conversationId, blockId: "p1", passage: "Nothing stops a planet", seq: 1, at,
+          questions: [{ questionId, encounterId, text: "[gone] And after?", pitch: null, mastery: null, seq: 3, exposureSeq: 2, at, reply: null }] }],
       },
       lesson: async () => ({ page: lesson, references: [] }),
       bridge: () => ({ url: bridge.url.href.replace(/\/$/, ""), token: TOKEN, deadlineMs: 10_000 }),
@@ -409,7 +409,27 @@ describe("POST /api/ask in process, at the bridge's edges", () => {
   }
   const at = new Date(0).toISOString();
   const filedHere = (q: { conversationId: string; questionId: string; encounterId: string }): Conversation[] =>
-    [{ conversationId: q.conversationId, blockId: "p1", passage: "Nothing stops a planet", seq: 1, at, questions: [{ ...q, text: "[plain] Edges?", seq: 3, exposureSeq: 2, at, reply: null }] }];
+    [{ kind: "ask", conversationId: q.conversationId, blockId: "p1", passage: "Nothing stops a planet", seq: 1, at,
+      questions: [{ ...q, text: "[plain] Edges?", pitch: null, mastery: null, seq: 3, exposureSeq: 2, at, reply: null }] }];
+
+  // RFC 8 step 8 (flyingrobots/school#255) follows an explanation up with a question; until it is
+  // built, POST /api/ask continues only a conversation about a passage. The record itself would
+  // store such a question (the contract's "explanations: a question follows up an explanation ...").
+  test("a later question in an explain conversation is refused (400), with nothing stored and the bridge not asked", async () => {
+    const count = asked.length;
+    let stored = 0;
+    const rolled = (key: string) => ({ key, quizzes: 0, notStarted: 0, settling: 0, holding: 0, faded: 0, strength: null });
+    const { deps, body, replies } = inProcess({}, (q): Conversation[] => [{
+      kind: "explain", conversationId: q.conversationId, blockId: "p1", passage: null, seq: 1, at,
+      questions: [{ questionId: crypto.randomUUID(), encounterId: q.encounterId, text: null, pitch: "first", seq: 3, exposureSeq: 2, at, reply: null,
+        mastery: { scope: rolled("scope"), lesson: rolled("lesson"), course: rolled("course"), evidence: [] } }],
+    }]);
+    deps.school = { ...deps.school, ask: async () => { stored++; return { status: "stored" }; } };
+    const r = await askRoute(deps, { ...body, blockId: null, passage: null });
+    expect(r.status).toBe(400);
+    expect(((await r.json()) as { status: string }).status).toBe("invalid");
+    expect([stored, asked.length - count, replies.length]).toEqual([0, 0, 0]);
+  });
 
   test("a question the record files under another lesson is not answered, and its reply is stored as failed", async () => {
     const count = asked.length;
@@ -422,11 +442,11 @@ describe("POST /api/ask in process, at the bridge's edges", () => {
 
   /** `n` earlier turns of the conversation `filedHere` files, each answered with `size` characters starting `T<i>-`. */
   const withTurns = (n: number, size: number) => (q: { conversationId: string; questionId: string; encounterId: string }): Conversation[] => {
-    const turn = (i: number) => ({ questionId: crypto.randomUUID(), encounterId: q.encounterId, text: `EARLIER-QUESTION-${i}`, seq: 3 + 2 * i, exposureSeq: 2 + 2 * i, at,
+    const turn = (i: number) => ({ questionId: crypto.randomUUID(), encounterId: q.encounterId, text: `EARLIER-QUESTION-${i}`, pitch: null, mastery: null, seq: 3 + 2 * i, exposureSeq: 2 + 2 * i, at,
       reply: { status: "succeeded" as const, error: null, text: `ANSWER-${i}-`.padEnd(size, "x"), sources: [], agent: "fake-claude", model: null, usage: null, seq: 4 + 2 * i, at } });
     const earlier = Array.from({ length: n }, (_, i) => turn(i + 1));
-    return [{ conversationId: q.conversationId, blockId: "p1", passage: "Nothing stops a planet", seq: 1, at,
-      questions: [...earlier, { ...q, text: "[plain] Edges?", seq: 99, exposureSeq: 98, at, reply: null }] }];
+    return [{ kind: "ask", conversationId: q.conversationId, blockId: "p1", passage: "Nothing stops a planet", seq: 1, at,
+      questions: [...earlier, { ...q, text: "[plain] Edges?", pitch: null, mastery: null, seq: 99, exposureSeq: 98, at, reply: null }] }];
   };
 
   test("a long conversation keeps the newest whole turns that fit, says earlier ones were left out, and the answer still streams", async () => {
@@ -478,7 +498,7 @@ describe("POST /api/ask in process, at the bridge's edges", () => {
     const stored: unknown[] = [];
     const count = asked.length;
     const foreign = (q: { conversationId: string; questionId: string; encounterId: string }): Conversation[] =>
-      [{ conversationId: q.conversationId, blockId: "p1", passage: "Tides rise twice a day", seq: 1, at, questions: [] }];
+      [{ kind: "ask", conversationId: q.conversationId, blockId: "p1", passage: "Tides rise twice a day", seq: 1, at, questions: [] }];
     const { deps, body, replies } = inProcess({}, foreign);
     deps.school.ask = async (q) => { stored.push(q); return { status: "stored" }; };
     const r = await askRoute(deps, { ...body, blockId: null, passage: null });

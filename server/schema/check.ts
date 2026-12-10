@@ -57,4 +57,8 @@ export type Checks = [
   // MasteryRollupQuery's groups, a record, has no GraphQL form (school.graphql), so the rest is compared.
   Assert<Equal<W.MasteryRollupQuery, Omit<z.infer<typeof M.MasteryRollupQuery>, "groups">>>,
   Assert<Equal<W.MasteryRollup, z.infer<typeof M.MasteryRollup>>>,
+  Assert<Equal<W.Pitch, z.infer<typeof M.Pitch>>>,
+  Assert<Equal<W.ExplainMastery, z.infer<typeof M.ExplainMastery>>>,
+  Assert<Equal<W.ExplainRequest, z.infer<typeof M.ExplainRequest>>>,
+  Assert<Equal<W.ExplainResult, z.infer<typeof M.ExplainResult>>>,
 ];

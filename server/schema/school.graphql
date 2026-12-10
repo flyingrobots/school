@@ -347,3 +347,27 @@ type MasteryRollup {
   faded: Int!
   strength: Float
 }
+
+# ---- Explanations kept in the record (RFC 8 §4.5, Table 4.5) ------------------------------------
+
+enum Pitch { deeper first refresh onward }
+
+type ExplainMastery {
+  scope: MasteryRollup!
+  lesson: MasteryRollup!
+  course: MasteryRollup!
+  evidence: [Int!]!
+}
+
+type ExplainRequest {
+  conversationId: String!
+  requestId: String!
+  encounterId: String!
+  blockId: String!
+  pitch: Pitch!
+  mastery: ExplainMastery!
+}
+
+type ExplainResult {
+  status: StoreStatus!
+}

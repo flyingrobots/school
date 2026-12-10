@@ -137,7 +137,7 @@ To check a run in a script, read the last line and its `event`, for example with
 
 A course's name files the learner's progress in the record: every encounter, view and decision
 note names its course, and so does every install and removal of an installed course (RFC 7 §7,
-flyingrobots/school#232), every authoring request (RFC 9 §5.5, flyingrobots/school#258), and every passage conversation (RFC 6 §5.2, flyingrobots/school#357). A trust
+flyingrobots/school#232), every authoring request (RFC 9 §5.5, flyingrobots/school#258), and every conversation, about a passage or an explanation (RFC 6 §5.2, flyingrobots/school#357; RFC 8 §4.5, flyingrobots/school#248). A trust
 choice names its install by id, so it follows the install; an authoring draft names its request, and
 a decision its draft, so they follow the request. A deployment names its main course after the folder it is mounted at
 (`/course`, so `course`) unless `SCHOOL_COURSES` names it. Renaming one changes where that progress
@@ -149,7 +149,7 @@ name it started with. From `server/`:
 3. Rename: `../school compose run --rm migrate bun migrate.ts --rename-course course=aion`. It
    prints `start`, `renamed` with the rows moved per table, `renamed_installs` with the install and
    removal rows moved (a message of its own, so `renamed` is the 1.0.0 line it always was),
-   `renamed_authoring` with the authoring requests moved (likewise), `renamed_conversations` with the passage conversations moved (likewise, 0 when
+   `renamed_authoring` with the authoring requests moved (likewise), `renamed_conversations` with the conversations moved, of either kind (likewise, 0 when
    there were none), then `done`.
 4. Name the course in `server/.env`: `SCHOOL_COMPOSE_COURSE=` (empty) and
    `SCHOOL_COURSES=aion=/course,...` with any other courses.
@@ -165,6 +165,10 @@ migrate job's advisory locks, so it waits for a migration run and none starts du
   before anything runs, as a usage error, exit 2;
 - a `<from>` the record has nothing for;
 - a `<to>` it already has, since that would merge two courses.
+- a course with a conversation stored before migration 0018 whose time is infinite, after year 9999
+  or before year 1: the rename updates the row, and Postgres holds an updated row to 0018's
+  `NOT VALID` `conversations_at`, so it fails on that check and rolls back. Only a direct call to
+  0017's `school.ask` could have stored such a time (flyingrobots/school#248).
 
 It first takes away `school_app`'s login, committed on its own, so School cannot log in while the
 rename runs. Then it locks every record table against writes until it commits, checks, and checks

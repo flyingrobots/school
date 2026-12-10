@@ -1,7 +1,7 @@
 // The ports: what School's core needs from the world, defined by the core (RFC 3, §4).
 // Adapters implement them; the core never imports an adapter.
 import type {
-  Aid, AidTracking, AskQuestion, AskResult, Block, Conversation, CourseInstall, DecisionChoice, DueItem, DueReviewQuery, ReviewNote, DecisionNote, DecisionNoteInput, DecisionNoteResult, Encounter, EvidenceRow, ExplanationState, ExplanationSubmission, Exposure, ExposureResult, Grading, GradingInput,
+  Aid, AidTracking, AskQuestion, AskResult, Block, Conversation, CourseInstall, DecisionChoice, DueItem, DueReviewQuery, ReviewNote, DecisionNote, DecisionNoteInput, DecisionNoteResult, Encounter, EvidenceRow, ExplainRequest, ExplainResult, ExplanationState, ExplanationSubmission, Exposure, ExposureResult, Grading, GradingInput,
   GradingRecord, InstallResult, InstalledCourse, LastStudied, LatestFeedback, LessonHelp, LessonProgress, Mastery, MasteryQuery, MasteryRollup, MasteryRollupQuery, Outcome, Recorded, RemovalResult, ReplyRecord, ReplyResult, SaveResult, SavedExplanation, StudyDay, Submission, SubmitResult, TrustResult, ViewEvent,
   AuthoringDecision, AuthoringDraft, AuthoringRequest, AuthoringResult, CourseProgress, DecisionResult, DraftResult, RecordedRequest,
 } from "./model.ts";
@@ -131,9 +131,20 @@ export interface LearningRecord {
    * in that encounter is aided. See AskResult.
    */
   ask(q: AskQuestion, now: string): Promise<AskResult>;
-  /** Store the one reply to a question, succeeded or failed. See ReplyResult. */
+  /**
+   * Store an Explain more request, once per request id (RFC 8 §4.5, Table 4.5): in one write, a new
+   * `explain` conversation on the block, the request's `ai-help` exposure for its encounter (as
+   * recordLessonHelp stores one), and the request with its pitch and mastery. Every quiz answer and
+   * explanation after it in that encounter is aided. Its reply is stored with recordReply under the
+   * request id. See ExplainResult.
+   */
+  explainMore(q: ExplainRequest, now: string): Promise<ExplainResult>;
+  /** Store the one reply to a question or an explain request, succeeded or failed. See ReplyResult. */
   recordReply(r: ReplyRecord, now: string): Promise<ReplyResult>;
-  /** A lesson's conversations in `seq` order, each with its questions in `seq` order and their replies. */
+  /**
+   * A lesson's conversations in `seq` order, `ask` and `explain` alike, each with its turns (questions,
+   * and an explain request first) in `seq` order and their replies.
+   */
   lessonConversations(course: string, lesson: string): Promise<Conversation[]>;
 }
 

@@ -102,7 +102,7 @@ JSON API.
 | POST | `/api/installs/preview` | `{url, commit}`: fetches, extracts and checks one commit of a course repository in the course store's `staging/`, and answers what was found, the suggested name and any progress already under it; `courses/` and the record are unchanged ([previewing an install](#previewing-an-install)). A refusal is a 422 with its stage and reason, a malformed body 400, and no course store 503. Refused when `Sec-Fetch-Site` is present and is not `same-origin`: 403 `{ status: "forbidden", error }`. A failure that is not a refusal (the store or the record) is 500 `{ status: "failed", error }`, with the reason in School's log and the preview's folder deleted |
 | POST | `/api/installs` | `{preview, name}`: installs a preview under a name, untrusted, and answers 201 `{ status: "installed", install, course, url, commit, trusted: false }`; the course is served from the next request ([installing a previewed course](#installing-a-previewed-course)). A refusal is `{ status: "refused", reason, message }`: 409 for `name-taken`, `changed` or `not-recorded`, 404 `unknown-preview`, 410 `expired`, 422 `bad-name`, `over-limit` or `invalid-course`. A malformed body is 400, no course store 503, a `Sec-Fetch-Site` other than `same-origin` 403, and a failure of the store or the record 500 `{ status: "failed", error }`, with the reason in School's log and any moved folder deleted |
 | POST | `/api/ask` | A question about a passage of a lesson: `{ course, lesson, conversationId, questionId, encounterId, blockId, passage, text }`, `blockId` and `passage` only on a conversation's first question. The passage is checked against the lesson, the question and its `ai-help` exposure are stored, and the answer streams as `application/x-ndjson` ([asking about a passage](#asking-about-a-passage)). A passage not in the lesson, a malformed body, a question the record rejects or a lesson too long to send with the question is 400; a resent or conflicting question id 409; a course in safe mode 403; no bridge 503 with the reason |
-| GET | `/api/courses/:c/lessons/:id/conversations` | The lesson's conversations from the record (`school.lesson_conversations`), in `seq` order, each with its passage, its questions in `seq` order and their replies. An unknown course is 404 |
+| GET | `/api/courses/:c/lessons/:id/conversations` | The lesson's conversations from the record (`school.lesson_conversations`), in `seq` order, each with its `kind` (`ask`, about a passage, or `explain`, about a block, with no passage), its turns in `seq` order (an explain conversation's first is its Explain more request, with its pitch and mastery) and their replies. An unknown course is 404 |
 | POST | `/api/speak` | `{ course, lesson }` or `{ feedback: true }`, never text: the server builds the text and submits it to AI-TTS through the bridge; `{ id, state, segments }`. No bridge, or no daemon, is a 503 with the reason ([reading aloud](../reading-aloud/README.md)) |
 | GET | `/api/speak/:id` | That reading's progress, each segment ready or not |
 | GET | `/api/speak/:id/segments/:n` | One segment's WAV, with byte ranges |
@@ -270,7 +270,7 @@ The record is Postgres, built by the numbered migrations in `server/db/migration
 `0002_exposures.sql`, `0003_last_studied.sql`, `0004_decision_notes.sql`, `0005_read_committed.sql`,
 `0006_due_review.sql`, `0007_since_last_here.sql`, `0008_study_days.sql`, `0009_time_zone_choices.sql`,
 `0010_course_installs.sql`, `0011_mastery.sql`, `0012_ai_help.sql`, `0013_mastery_rollup.sql`,
-`0014_faded_review.sql`, `0015_course_progress.sql`, `0016_authoring.sql`, `0017_conversations.sql`) and reached only through the functions they define[^rfc3]. Its rules are SQL so
+`0014_faded_review.sql`, `0015_course_progress.sql`, `0016_authoring.sql`, `0017_conversations.sql`, `0018_explanations.sql`) and reached only through the functions they define[^rfc3]. Its rules are SQL so
 that server code does not have to be trusted to keep them[^adr9]. This section states what those
 rules guarantee, and what they do not.
 
@@ -327,7 +327,7 @@ connection, in the record's database. The server refuses to start if any of thes
 | 4 | Owns no schema (schema `school` included), relation, function, type or database | the owner's login, objects it created |
 | 5 | Outside `pg_catalog` and `information_schema`: no privilege on any table, view, materialized view or foreign table (`SELECT` to `MAINTAIN`), no `USAGE`, `SELECT` or `UPDATE` on any sequence, no column privilege | table, column, sequence and `MAINTAIN` grants |
 | 6 | In `pg_catalog` and `information_schema`: no write privilege on any relation (except `UPDATE` on `pg_settings`, which Postgres grants `PUBLIC` and which is `SET`), and no `SELECT` on the relations Postgres withholds from an ordinary role (`RESTRICTED_RELATIONS`: `pg_authid`, `pg_statistic`, `pg_shadow` and 20 more) | catalog grants to it or to `PUBLIC` |
-| 7 | It may execute no function outside `pg_catalog` and `information_schema` but the 37 in `GRANTED_FUNCTIONS` (the migrations' grants), and none of the 55 built-ins Postgres withholds from an ordinary role (`RESTRICTED_FUNCTIONS`: `lo_import`, `lo_export`, `pg_read_file`, `pg_ls_dir`, `pg_reload_conf` and the rest), whether granted to it or to `PUBLIC` | function grants, helpers in `school`, functions in `public` |
+| 7 | It may execute no function outside `pg_catalog` and `information_schema` but the 38 in `GRANTED_FUNCTIONS` (the migrations' grants), and none of the 55 built-ins Postgres withholds from an ordinary role (`RESTRICTED_FUNCTIONS`: `lo_import`, `lo_export`, `pg_read_file`, `pg_ls_dir`, `pg_reload_conf` and the rest), whether granted to it or to `PUBLIC` | function grants, helpers in `school`, functions in `public` |
 | 8 | No privilege granted to it by name on any relation, column, function (but the granted ones), schema (but `USAGE` on `school`), database, type, language, large object, foreign-data wrapper, foreign server or tablespace; no parameter privilege (`pg_parameter_acl`) granted to it or to `PUBLIC` | direct grants, `GRANT SET ON PARAMETER` |
 | 9 | No default privileges (`pg_default_acl`) granting to it or to `PUBLIC`, and none set by it | future grants |
 | 10 | No `CREATE` on any schema; no `CREATE` or `TEMPORARY` on the record's database | creating objects there |
@@ -351,7 +351,7 @@ What the check cannot detect:
 
 What `school_app` can still do, with the shipped grants, including:
 
-- call the 18 granted functions;
+- call the 38 granted functions;
 - run every built-in function and read every catalog that Postgres lets any role use;
 - create, read, write and delete large objects it owns (`lo_create`, `lo_put`), in any database it
   can connect to: Postgres has no privilege that withholds them;
@@ -499,6 +499,47 @@ such question. `school.lesson_conversations(course, lesson)`, the port's `lesson
 reads a lesson's conversations in `seq` order, each with its questions in `seq` order and their
 replies. `POST /api/ask` and `GET /api/courses/:c/lessons/:id/conversations` call them ([asking about a passage](#asking-about-a-passage)).
 
+Explanations are migration 0018 (RFC 8 §4.5, Table 4.5, flyingrobots/school#248), kept in the same
+three tables. A conversation has a `kind`: `ask`, anchored to a passage, or `explain`, anchored to a
+block alone, with `passage` NULL exactly then (`conversations_kind_passage`). Every conversation
+stored before 0018 is `ask`, and each new one names its kind; the column keeps no default, since
+every column default in the record is `record_seq`'s. A turn in `questions` is either a question,
+with its `text` and no `pitch` or `mastery`, or an Explain more request, with no `text`, the `pitch`
+it was written for (`deeper`, `first`, `refresh` or `onward`, RFC 8 Table 4.2) and `mastery`, a
+JSON object holding the rollups of the block's scope, its lesson and its course and the `evidence`
+seqs the scope's mastery cites (`questions_request`, `questions_pitch`, `questions_mastery`).
+`questions_mastery` holds `mastery` to the shape the port reads (`ExplainMastery`).
+`conversations_at`, `questions_at` and `replies_at` hold each row stored from 0018 on to a time from
+year 1 to year 9999 UTC, the range `school.iso` shows as an ISO instant the port reads: it makes
+NULL of an infinite time and five digits of a later year, and drops the era of a year before 1
+(BC). They are `NOT VALID`, since 0017 stored any time and its rows cannot be deleted: a record
+holding such a row still takes 0018, and the row reads as it did before. Postgres does hold an
+updated row to them, so a course rename that would update such a conversation is refused
+([migrate job](../migrate-job/README.md)). So no mastery, and no time
+stored from 0018 on, can stop a lesson's conversations from being read. Other rows still can:
+`replies.sources` and `replies.usage` take shapes the read cannot parse (flyingrobots/school#456),
+and only `explain_more` and `ask` keep a request the first turn of an `explain` conversation, so the
+owner's direct `INSERT` of a request into an `ask` conversation is not refused. A
+reply to a request is stored under the request's id as a reply to a question is.
+
+`school.explain_more(conversation_id, request_id, encounter_id, block_id, pitch, mastery, at)` is the
+port's `explainMore`. In one transaction it opens a new `explain` conversation on the block,
+records the request's `ai-help` exposure through `record_lesson_help`, and stores the request as the
+conversation's first turn, so every quiz answer and explanation after it in the encounter is aided.
+It answers `stored`; `duplicate` for the same id and the same request; `conflict` for the same id and
+another request or a question; or `rejected`, storing nothing, when the encounter does not exist or
+does not track aid, its snapshot has no such block (any block but the page itself), the conversation
+id is already in the record, or the evidence is not distinct seqs of rows of the encounter's course's
+evidence, as a decision note's must be. A request only opens a conversation; a later turn in an
+`explain` conversation is a question, through `school.ask`, which 0018 replaces only to name the
+kind `ask` of the conversations it opens. `explain_more` takes `ask`'s advisory locks in `ask`'s
+order, so it too refuses to run under anything but READ COMMITTED. The port checks before the call
+that the pitch is the one the scope's counts choose, and throws, answering no status, when it is
+not or the request is otherwise malformed. A direct call that would store a pitch, mastery or time
+the tables refuse raises, storing nothing; a resend of a stored request still answers `duplicate`,
+and one whose conversation id is taken `rejected`, before anything is stored. Nothing calls `explainMore` yet; the route
+that will is RFC 8 step 3 (flyingrobots/school#250).
+
 **Figure 3. The learning record's tables**
 
 ```mermaid
@@ -565,16 +606,19 @@ erDiagram
         uuid conversation_id UK "caller UUID"
         text course
         text lesson
-        text block_id "where the passage begins"
-        text passage "at most 2,000 characters"
+        text block_id "where the passage begins, or the block explained"
+        text kind "ask or explain"
+        text passage "at most 2,000 characters; NULL exactly for explain"
         timestamptz at
     }
     QUESTIONS {
         bigint seq PK
-        uuid question_id UK "caller UUID"
+        uuid question_id UK "caller UUID; an explain request's id"
         uuid conversation_id FK
         uuid encounter_id FK
-        text text "at most 4,000 characters"
+        text text "at most 4,000 characters; NULL exactly for an explain request"
+        text pitch "deeper, first, refresh or onward; set exactly for an explain request"
+        jsonb mastery "the counts and evidence it was pitched to; set with pitch"
         bigint exposure_seq FK "its ai-help exposure, same encounter"
         timestamptz at
     }
@@ -674,13 +718,13 @@ erDiagram
 *Figure 3. The learning record's tables, in schema `school`. Every row takes its `seq` from one
 shared sequence, so "before" and "after" across tables compare `seq`, never `at`. `VIEWS` (page
 views) and `TIME_ZONE_CHOICES` (the learner's time zone) are omitted. `EXPOSURES` is written by `POST /api/exposure`, which the
-lesson page calls for each help it shows, and by `school.ask`, through `record_lesson_help`, for each question about a passage (RFC 6).*
+lesson page calls for each help it shows, and by `school.ask` and `school.explain_more`, through `record_lesson_help`, for each question about a passage (RFC 6) and each Explain more request (RFC 8).*
 
 | Rule | How it is enforced | What it does not cover |
 | --- | --- | --- |
 | Rows are never updated, deleted or truncated | `BEFORE UPDATE OR DELETE` row triggers and `BEFORE TRUNCATE` statement triggers on every table | The owner or the superuser can drop a trigger. Guard rails, not tamper-proofing. |
 | The server can only call the public functions | `school_app` has `EXECUTE` on them by name and no table privilege; `EXECUTE` is revoked from `PUBLIC`; the server's record refuses any other statement | A process holding the superuser or owner URL: on Postgres only the migrate job and the backup service do; on PGlite the server's own session is the superuser. A hand grant to `school_app` the login check cannot detect (see [the login check](#the-login-check)) |
-| A question is stored with its aid, or not at all | `school.ask` writes the conversation, the `ai-help` exposure and the question in one transaction; `questions_exposure_encounter` holds the exposure to the question's encounter; advisory locks per conversation and question, so a resend at the same moment is a `duplicate` with no second exposure | A direct `INSERT` by the owner |
+| A question or an Explain more request is stored with its aid, or not at all | `school.ask` and `school.explain_more` each write the conversation, the `ai-help` exposure and the turn in one transaction; `questions_exposure_encounter` holds the exposure to the question's encounter; advisory locks per conversation and question, so a resend at the same moment is a `duplicate` with no second exposure | A direct `INSERT` by the owner |
 | A resent submission stores nothing | Unique `answers.submission_id`; `school.submit` answers `duplicate`, or `conflict` for a different answer under the same id | Nothing further |
 | `correct` and `first_try` come from the snapshot | `school.submit` derives them from the encounter's stored snapshot; the client's are ignored. A partial unique index allows one first try per block and encounter, even under concurrent answers | A direct `INSERT` by the owner |
 | An acknowledged answer survives the server's crash | The 200 is sent after the function's transaction commits; a test kills the server hard and reads the answer back | On PGlite, an operating-system crash or power cut: PGlite writes through to its folder but does not `fsync`, so the last commits may be lost. Real Postgres `fsync`s each commit. Under compose, the `backup` service dumps the record every six hours and keeps 28 dumps, on the same machine ([backup and restore](../../workflows/backup-and-restore/README.md)); an answer since the last dump is not in any dump. |
@@ -917,7 +961,7 @@ and carries the process's `run` id; `--help`, `--schema` and `--human` are in
 
 | Step | What happens |
 | --- | --- |
-| The passage | A first question's passage must occur in the lesson as written, beginning in the block it names: in that block, or a section's title or any block inside it, and running on as far as it likes. The lesson is read as [reading aloud](../reading-aloud/README.md) reads it, compared in Unicode NFC, ignoring case, runs of whitespace and curly quotes. HTML comments are not part of it. So a passage holding markup, a quiz choice, a `why`, a model answer, an explain source or a nest diagram is never in it (400). A later question names no passage; its conversation's is used, and it must be a conversation of this lesson whose passage is in this lesson as written, checked again in the same way (400): the record files a conversation under its encounter's lesson, which may not be the lesson its first question named. A question or passage holding U+0000, which Postgres text cannot store, is refused (400) |
+| The passage | A first question's passage must occur in the lesson as written, beginning in the block it names: in that block, or a section's title or any block inside it, and running on as far as it likes. The lesson is read as [reading aloud](../reading-aloud/README.md) reads it, compared in Unicode NFC, ignoring case, runs of whitespace and curly quotes. HTML comments are not part of it. So a passage holding markup, a quiz choice, a `why`, a model answer, an explain source or a nest diagram is never in it (400). A later question names no passage; its conversation's is used, and it must be a conversation of this lesson whose passage is in this lesson as written, checked again in the same way (400): the record files a conversation under its encounter's lesson, which may not be the lesson its first question named. A question or passage holding U+0000, which Postgres text cannot store, is refused (400). A later question in an `explain` conversation is refused (400) until RFC 8 step 8 (flyingrobots/school#255) builds follow-ups to an explanation, though the record would store one |
 | The prompt | The lesson as reading aloud says it, as sources: its opening under the lesson's id, and each top-level section under its own id. No quiz choice, `why`, model answer, explain source or nest diagram. Then the course's reference documents, given whole up to 100,000 characters and after that only their titles; the conversation's earlier turns from the record; and the passage and the question inside tags marked as the learner's text, with `&`, `<` and `>` escaped so they cannot open or close a tag; the earlier turns' text is escaped the same way. The whole prompt is built before anything is stored and kept within the bridge's 200,000 characters (`MAX_PROMPT`, written in `server/ask.ts` as `BRIDGE_MAX_PROMPT` and checked against `bridge/bridge.ts` by a test): when it is over, the oldest earlier turns are dropped, whole turns, until it fits, and the prompt says earlier turns were left out. When the lesson, the passage and the question alone do not fit, the answer is 400 in words that invite a shorter lesson, and nothing is stored. The agent is asked to end with a `<sources>` block listing the id and exact words of each source it used |
 | No bridge | 503 with the reason, and nothing stored |
 | The record | `school.ask` stores the question and its `ai-help` exposure in one transaction. `rejected` is 400 (an untracked or unknown encounter, for instance); `duplicate` and `conflict` are 409, and the bridge is not asked again; a duplicate whose question has no reply stored yet (its answer still streaming, or a failure between the two) says so, and that the answer may still come. A question the record files under another lesson than the one named is stored with a failed reply and answered 400 |
@@ -940,7 +984,7 @@ The answer is one JSON object per line, each checked by the `AskLine` schema in 
 
 _Table 4. The lines of `POST /api/ask`'s answer. A page reads `stored` first and then exactly one of `done` or `failed` last; a stream that ends with neither (the server stopped, or the connection was cut) has no reply the page can trust, and the lesson's conversations, read again, say what the record holds. Once the stream has begun the status is 200, so a failed answer is told by its `failed` line, not by the status._
 
-`GET /api/courses/:c/lessons/:id/conversations` answers the lesson's conversations as the record holds them (`Conversation` in `server/core/model.ts`), in `seq` order: each `{ conversationId, blockId, passage, seq, at, questions }`, and each question `{ questionId, encounterId, text, seq, exposureSeq, at, reply }`, where `reply` is null until stored, then `{ status, error, text, sources, agent, model, usage, seq, at }`.
+`GET /api/courses/:c/lessons/:id/conversations` answers the lesson's conversations as the record holds them (`Conversation` in `server/core/model.ts`), in `seq` order: each `{ kind, conversationId, blockId, passage, seq, at, questions }`, and each turn `{ questionId, encounterId, text, pitch, mastery, seq, exposureSeq, at, reply }`, where `reply` is null until stored, then `{ status, error, text, sources, agent, model, usage, seq, at }`. `kind` is `ask` or `explain`; an `explain` conversation has `passage` null, and its first turn is an Explain more request, with `text` null and its `pitch` and `mastery` set; every other turn is a question, with `pitch` and `mastery` null ([the learning record](#the-learning-record)).
 
 A course in [safe mode](#trust-and-known-defects) is not asked about (403): its text would go into an agent's prompt, and RFC 6 §7 keeps a stranger's course text out of the prompt until asking is sandboxed. The cases are in the [test plan](test-plan.md#asking-about-a-passage-on-the-server).
 

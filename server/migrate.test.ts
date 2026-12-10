@@ -16,6 +16,8 @@ import { readMigrations } from "./db/migrate.ts";
 import { renameRecordCourse } from "./adapters/database.ts";
 
 const SLOW = 30_000;
+// Every fixture row's time: a fixed instant, never the clock, so a run does not depend on when it runs.
+const AT = "2026-11-21T10:00:00.000Z";
 const MIGRATE = join(import.meta.dir, "migrate.ts");
 const SCHEMAS = join(import.meta.dir, "schemas");
 
@@ -107,7 +109,7 @@ describe("the migrate command's schemas (server/schemas/)", () => {
       ["_schema", "at", "course_installs", "course_removals", "event", "kind", "run"]);
   });
 
-  // RFC 6 §5.2 (flyingrobots/school#357): passage conversations name their course, and are counted in
+  // RFC 6 §5.2 (flyingrobots/school#357) and RFC 8 §4.5: conversations name their course, and are counted in
   // a line of their own, so no published line changes.
   test("the passage conversation count is a message of its own, and every earlier renamed line is exactly as published", () => {
     const get = (id: string) => published.find((p) => p.file === `${id}.schema.json`)!.schema;
@@ -124,7 +126,7 @@ describe("the migrate command's schemas (server/schemas/)", () => {
   test("a line naming a database cannot carry a user or password: `where` admits no user info", () => {
     const start = validators.get(published.find((p) => p.file === "school.migrate.start.schema.json")!.schema.$id)!;
     const base = { _schema: { id: "school.migrate.start", version: "1.0.0" }, kind: "school.migrate", event: "start",
-      run: crypto.randomUUID(), at: new Date().toISOString(), role: "school_app" };
+      run: crypto.randomUUID(), at: AT, role: "school_app" };
     expect(start({ ...base, where: "postgres://db:5432/school" })).toBe(true);
     expect(start({ ...base, where: "postgres://postgres:secret@db:5432/school" })).toBe(false);
   });
@@ -269,16 +271,18 @@ describe.skipIf(URL_ === undefined)("the migrate command on a real Postgres thro
     expect((await run([], env)).code).toBe(0);
     const db = new Bun.SQL(url);
     try {
-      await db.unsafe(`INSERT INTO school.views (course, lesson, at) VALUES ('course', 'l1', now()), ('course', 'l2', now()), ('bells', 'l1', now())`);
+      await db.unsafe(`INSERT INTO school.views (course, lesson, at) VALUES ('course', 'l1', '${AT}'::timestamptz), ('course', 'l2', '${AT}'::timestamptz), ('bells', 'l1', '${AT}'::timestamptz)`);
       const install = (course: string) => db.unsafe(
         `INSERT INTO school.course_installs (id, course, source, url, commit, content_sha256, title, at)
-         VALUES (gen_random_uuid(), $1, 'git', 'https://example.com/c.git', repeat('a', 40), repeat('c', 64), 'Course', now())`, [course]);
+         VALUES (gen_random_uuid(), $1, 'git', 'https://example.com/c.git', repeat('a', 40), repeat('c', 64), 'Course', '${AT}'::timestamptz)`, [course]);
       await install("course"); await install("course"); await install("bells");
-      await db.unsafe("INSERT INTO school.course_removals (id, course, at) VALUES (gen_random_uuid(), 'course', now())");
+      await db.unsafe(`INSERT INTO school.course_removals (id, course, at) VALUES (gen_random_uuid(), 'course', '${AT}'::timestamptz)`);
       await db.unsafe(`INSERT INTO school.authoring_requests (id, course, base_install_id, text, skill_sha256, school_version, at)
-        SELECT gen_random_uuid(), 'course', id, 'Add a lesson.', repeat('5', 64), '0.1.0', now() FROM school.course_installs WHERE course = 'course' ORDER BY seq LIMIT 1`);
-      await db.unsafe(`INSERT INTO school.conversations (conversation_id, course, lesson, block_id, passage, at)
-        VALUES (gen_random_uuid(), 'course', 'l1', 'b1', 'A passage.', now()), (gen_random_uuid(), 'course', 'l2', 'b1', 'Another.', now())`);
+        SELECT gen_random_uuid(), 'course', id, 'Add a lesson.', repeat('5', 64), '0.1.0', '${AT}'::timestamptz FROM school.course_installs WHERE course = 'course' ORDER BY seq LIMIT 1`);
+      // A conversation names its kind (0018, flyingrobots/school#248); a rename moves both kinds.
+      await db.unsafe(`INSERT INTO school.conversations (conversation_id, course, lesson, block_id, kind, passage, at)
+        VALUES (gen_random_uuid(), 'course', 'l1', 'b1', 'ask', 'A passage.', '${AT}'::timestamptz), (gen_random_uuid(), 'course', 'l2', 'b1', 'ask', 'Another.', '${AT}'::timestamptz),
+               (gen_random_uuid(), 'course', 'l2', 'b1', 'explain', NULL, '${AT}'::timestamptz)`);
       const r = await run(["--rename-course", "course=aion"], env);
       expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
       const out = validated(r.stdout);
@@ -289,7 +293,7 @@ describe.skipIf(URL_ === undefined)("the migrate command on a real Postgres thro
       expect(new Ajv2020({ strict: true }).compile(RENAMED_1_0_0)(out[1])).toBe(true);
       expect(out[2]).toMatchObject({ _schema: { id: "school.migrate.renamed.installs", version: "1.0.0" }, course_installs: 2, course_removals: 1 });
       expect(out[3]).toMatchObject({ _schema: { id: "school.migrate.renamed.authoring", version: "1.0.0" }, authoring_requests: 1 });
-      expect(out[4]).toMatchObject({ _schema: { id: "school.migrate.renamed.conversations", version: "1.0.0" }, conversations: 2 });
+      expect(out[4]).toMatchObject({ _schema: { id: "school.migrate.renamed.conversations", version: "1.0.0" }, conversations: 3 });
       expect(await db.unsafe("SELECT course, count(*)::int AS n FROM school.views GROUP BY 1 ORDER BY 1")).toEqual([
         { course: "aion", n: 2 }, { course: "bells", n: 1 }]);
       expect(await db.unsafe("SELECT rolcanlogin AS l FROM pg_roles WHERE rolname = 'school_app'")).toEqual([{ l: false }]);
@@ -301,7 +305,7 @@ describe.skipIf(URL_ === undefined)("the migrate command on a real Postgres thro
         "  and 2 installs, 1 removals",
         "  and 1 authoring requests",
       ]);
-      expect(human.stdout.split("\n")).toContain("  and 2 passage conversations");
+      expect(human.stdout.split("\n")).toContain("  and 3 conversations");
       // A course with none to move still prints the line, with 0.
       const none = validated((await run(["--rename-course", "bells=reef"], env)).stdout);
       expect(none.map((l) => l.event)).toEqual(["start", "renamed", "renamed_installs", "renamed_authoring", "renamed_conversations", "done"]);
@@ -322,7 +326,7 @@ describe.skipIf(URL_ === undefined)("the migrate command on a real Postgres thro
     const owner = new Bun.SQL(url);
     const app = new Bun.SQL(appUrl(url));
     try {
-      await owner.unsafe(`INSERT INTO school.views (course, lesson, at) VALUES ('course', 'l1', now())`);
+      await owner.unsafe(`INSERT INTO school.views (course, lesson, at) VALUES ('course', 'l1', '${AT}'::timestamptz)`);
       await app.unsafe("SELECT 1");
       const r = await run(["--rename-course", "course=aion"], env);
       expect(r.code).toBe(1);
@@ -342,7 +346,7 @@ describe.skipIf(URL_ === undefined)("the migrate command on a real Postgres thro
     expect((await run([], { SCHOOL_MIGRATE_URL: url, SCHOOL_APP_PASSWORD: TEST_APP_PASSWORD })).code).toBe(0);
     const owner = new Bun.SQL(url);
     try {
-      await owner.unsafe(`INSERT INTO school.views (course, lesson, at) VALUES ('course', 'l1', now())`);
+      await owner.unsafe(`INSERT INTO school.views (course, lesson, at) VALUES ('course', 'l1', '${AT}'::timestamptz)`);
       const held = await owner.reserve();
       await held.unsafe("SELECT pg_advisory_lock(hashtext('school.schema_migrations'))");
       const renaming = renameRecordCourse(url, "course", "aion");
@@ -366,7 +370,7 @@ describe.skipIf(URL_ === undefined)("the migrate command on a real Postgres thro
       try { await app.unsafe("SELECT 1"); return "logged in"; } catch (e) { return (e as Error).message; } finally { await app.close(); }
     };
     try {
-      await owner.unsafe(`INSERT INTO school.views (course, lesson, at) VALUES ('course', 'l1', now()), ('aion', 'l1', now())`);
+      await owner.unsafe(`INSERT INTO school.views (course, lesson, at) VALUES ('course', 'l1', '${AT}'::timestamptz), ('aion', 'l1', '${AT}'::timestamptz)`);
       const held = await owner.reserve();
       await held.unsafe("BEGIN");
       await held.unsafe("LOCK TABLE school.views IN SHARE MODE"); // the rename waits here, after closing the login
