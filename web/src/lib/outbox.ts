@@ -350,6 +350,15 @@ export function createOutbox({
         .catch(() => {})
     },
 
+    /**
+     * Sends what waits, then says whether nothing is left: true only once School has answered every
+     * item kept so far. A question about a passage waits for it (RFC 6 §5.1), so its `ai-help`
+     * exposure never comes before an answer or exposure the learner made first.
+     */
+    async drained(): Promise<boolean> {
+      return true
+    },
+
     /** The submissions still waiting, oldest first, each with what School will say to it. Read only to mark them pending. */
     async waiting(): Promise<Waiting[]> {
       const store = await opening

@@ -18,6 +18,7 @@ import { useShortcut } from "@ui-sdk/react/shortcuts"
 import { HistoryIcon, PresentationIcon } from "lucide-react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router"
 
+import { AskAbout } from "@/components/ask"
 import {
   Explain,
   ExplainReadOnly,
@@ -409,6 +410,11 @@ function Played({
           <ReadAloud
             readKey={`lesson:${course}/${page.id}`}
             request={{ course, lesson: page.id }}
+          />
+          <AskAbout
+            course={course}
+            page={page}
+            encounterId={lesson.encounterId}
           />
         </>
       }
