@@ -583,12 +583,13 @@ describe("installStatus: the HTTP status of each answer", () => {
 // only processes that can make a swap already have every power School has.
 describe("storeProblem: the course store is School's alone", () => {
   const uid = process.getuid!();
-  /** A store as School makes one (mode 0755), with staging/ and courses/, under `parent`. */
+  /** A store as School makes one (mode 0755), with staging/, courses/ and drafts/, under `parent`. */
   function storeUnder(parent: string): string {
     mkdirSync(parent, { recursive: true });
     const store = join(parent, "store");
     mkdirSync(join(store, "staging"), { recursive: true, mode: 0o755 });
     mkdirSync(join(store, "courses"), { mode: 0o755 });
+    mkdirSync(join(store, "drafts"), { mode: 0o755 });
     chmodSync(store, 0o755);
     return store;
   }
@@ -605,12 +606,13 @@ describe("storeProblem: the course store is School's alone", () => {
     ["the store, writable by its group", (s: string) => chmodSync(s, 0o775), "store"],
     ["staging/, writable by every user", (s: string) => chmodSync(join(s, "staging"), 0o777), "staging"],
     ["courses/, writable by its group", (s: string) => chmodSync(join(s, "courses"), 0o775), "courses"],
+    ["drafts/, writable by every user", (s: string) => chmodSync(join(s, "drafts"), 0o777), "drafts"],
   ])("INSTALL-39: %s, is a problem that names it", (_what, spoil, names) => {
     const store = storeUnder(fresh());
     spoil(store);
     expect(storeProblem(store, uid)).toContain(names === "store" ? store : join(store, names));
   });
-  test.each([["staging"], ["courses"]])("INSTALL-39: %s/ that is a symlink is a problem that names it", (name) => {
+  test.each([["staging"], ["courses"], ["drafts"]])("INSTALL-39: %s/ that is a symlink is a problem that names it", (name) => {
     const store = storeUnder(fresh());
     const elsewhere = fresh();
     rmSync(join(store, name), { recursive: true, force: true });
@@ -660,11 +662,11 @@ describe("storeProblem: the course store is School's alone", () => {
     symlinkSync(join(second, "link2"), join(first, "link"));
     expect(storeProblem(join(first, "link", "store"), uid)).toBeNull();
   });
-  test("INSTALL-42: openStore makes a missing store and its staging/ and courses/ as School's own, then answers its real path", () => {
+  test("INSTALL-42: openStore makes a missing store and its staging/, courses/ and drafts/ as School's own, then answers its real path", () => {
     const parent = fresh();
     const store = join(parent, "new", "store");
     expect(openStore(store, uid)).toEqual({ store: join(realpathSync(parent), "new", "store") });
-    for (const p of [store, join(store, "staging"), join(store, "courses")]) {
+    for (const p of [store, join(store, "staging"), join(store, "courses"), join(store, "drafts")]) {
       const st = lstatSync(p);
       expect({ folder: st.isDirectory(), uid: st.uid, othersWrite: (st.mode & 0o022) !== 0 }).toEqual({ folder: true, uid, othersWrite: false });
     }
