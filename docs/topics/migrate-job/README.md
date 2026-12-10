@@ -165,6 +165,10 @@ migrate job's advisory locks, so it waits for a migration run and none starts du
   before anything runs, as a usage error, exit 2;
 - a `<from>` the record has nothing for;
 - a `<to>` it already has, since that would merge two courses.
+- a course with a conversation stored before migration 0018 whose time is infinite, after year 9999
+  or before year 1: the rename updates the row, and Postgres holds an updated row to 0018's
+  `NOT VALID` `conversations_at`, so it fails on that check and rolls back. Only a direct call to
+  0017's `school.ask` could have stored such a time (flyingrobots/school#248).
 
 It first takes away `school_app`'s login, committed on its own, so School cannot log in while the
 rename runs. Then it locks every record table against writes until it commits, checks, and checks

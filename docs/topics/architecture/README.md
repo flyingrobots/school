@@ -513,7 +513,9 @@ seqs the scope's mastery cites (`questions_request`, `questions_pitch`, `questio
 year 1 to year 9999 UTC, the range `school.iso` shows as an ISO instant the port reads: it makes
 NULL of an infinite time and five digits of a later year, and drops the era of a year before 1
 (BC). They are `NOT VALID`, since 0017 stored any time and its rows cannot be deleted: a record
-holding such a row still takes 0018, and the row reads as it did before. So no mastery, and no time
+holding such a row still takes 0018, and the row reads as it did before. Postgres does hold an
+updated row to them, so a course rename that would update such a conversation is refused
+([migrate job](../migrate-job/README.md)). So no mastery, and no time
 stored from 0018 on, can stop a lesson's conversations from being read. Other rows still can:
 `replies.sources` and `replies.usage` take shapes the read cannot parse (flyingrobots/school#456),
 and only `explain_more` and `ask` keep a request the first turn of an `explain` conversation, so the
