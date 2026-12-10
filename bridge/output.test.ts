@@ -13,7 +13,7 @@ import { fakeAgent, USAGE } from "./testing/fake-agent.ts";
 const BRIDGE = join(import.meta.dir, "bridge.ts");
 const TOKEN = "output-token-0123456789";
 const bridgeSchemas = publishedIn(join(import.meta.dir, "schemas"));
-const TYPES = ["ask.attempt", "ask.end", "ask.start", "attempt", "author.attempt", "author.end", "author.start", "config.saved", "error", "help", "listening", "run.end", "run.start", "schema", "speak.cancel", "speak.failed", "speak.submit", "start", "test"];
+const TYPES = ["ask.attempt", "ask.end", "ask.start", "attempt", "author.attempt", "author.end", "author.start", "config.saved", "error", "help", "listening", "run.end", "run.start", "schema", "speak.cancel", "speak.failed", "speak.submit", "start", "teach.attempt", "teach.end", "teach.start", "test"];
 const IDS = TYPES.map((t) => `school.bridge.${t}`);
 
 let dir = "";
@@ -83,6 +83,34 @@ describe("the bridge's output", () => {
     expect(stdout).not.toContain(TOKEN);
     expect(stdout).not.toContain("SECRET-LEARNER-TEXT");
     expect(stdout).not.toContain("SECRET-ANSWER");
+  }, timeout(1));
+
+  test("bridge, a teacher turn: teach.start, a teach.attempt per agent tried, teach.end with the token counts and the turns left out, every line valid, no key, no turn and no answer", async () => {
+    const tiny = fakeAgent(dir, "tiny", [{ result: "SECRET-ANSWER" }]);
+    const fails = fakeAgent(dir, "fails", [{ stderr: "SECRET-LEARNER-TEXT" }, { exit: 1 }]);
+    const claude = fakeAgent(dir, "claude", [{ delta: "SECRET-ANSWER-ONE " }, { delta: "SECRET-ANSWER-TWO" }, { result: "SECRET-ANSWER-ONE SECRET-ANSWER-TWO" }]);
+    writeFileSync(join(dir, "bridge.json"), JSON.stringify({ agents: [{ name: "grader", command: "true" }], teach: { agents: [
+      { name: "missing", command: "no-such-cli-qqq {prompt}" },
+      { name: "tiny", command: `${tiny} ${dir} {prompt}`, output: "claude-stream-json", max_prompt_chars: 1_000 },
+      { name: "fails", command: `${fails} ${dir} {prompt}`, output: "claude-stream-json" },
+      { name: "claude", command: `${claude} ${dir} {prompt}`, output: "claude-stream-json" }] } }));
+    const b = await startBridge({ PATH: process.env.PATH, HOME: dir, SCHOOL_BRIDGE_TOKEN: TOKEN, SCHOOL_BRIDGE_CONFIG: join(dir, "bridge.json") });
+    const key = "SECRET-KEY_0123456789abcdefghijklmnopqrstuvw";
+    const turn = { conversation: "6f1c3a52-4c1e-4f7a-9b8e-2d5f0c9e7a10", instructions: "SECRET-INSTRUCTIONS", lesson: `SECRET-LESSON ${"x".repeat(2_000)}`,
+      passage: null, message: "SECRET-LEARNER-TEXT", history: [] };
+    const r = await fetch(b.url + "/teach", { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ turn, key, tools_url: "http://127.0.0.1:4750/mcp" }) });
+    expect(await r.text()).toContain("SECRET-ANSWER-TWO");
+    b.proc.kill();
+    const { stdout, stderr } = await b.output();
+    expect(stderr).toBe("");
+    const out = bridgeSchemas.validated(stdout);
+    expect(out.map((l) => l.kind)).toEqual(["bridge.start", "bridge.listening", "bridge.teach.start", "bridge.teach.attempt", "bridge.teach.attempt", "bridge.teach.attempt", "bridge.teach.attempt", "bridge.teach.end"]);
+    expect(out.filter((l) => l.kind === "bridge.teach.attempt").map((l) => [l.agent, l.status, l.deltas, l.omitted])).toEqual([["missing", "skipped", 0, null], ["tiny", "skipped", 0, null], ["fails", "failed", 0, 0], ["claude", "succeeded", 2, 0]]);
+    expect(out.at(-1)).toMatchObject({ status: "succeeded", agent: "claude", deltas: 2, tools: 0, omitted: 0, usage: USAGE });
+    expect(new Set(out.filter((l) => "id" in l).map((l) => l.id)).size).toBe(1);
+    expect(stdout).not.toContain(TOKEN);
+    expect(stdout.match(/SECRET-[A-Z-]+/g)).toBeNull();
   }, timeout(1));
 
   test("bridge, a draft: author.start, an author.attempt per agent tried, author.end with the counts and the guide's digest, every line valid, no prompt and no file", async () => {

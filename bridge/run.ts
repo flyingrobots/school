@@ -16,7 +16,19 @@ export type Agent = { name: string; argv: string[]; output: OutputKind; timeoutM
 export type AskConfig = { timeoutMs: number; agents: Agent[] };
 /** The agents that draft a course (RFC 9 §5.1): a list of their own, with their own timeout. */
 export type AuthorConfig = { timeoutMs: number; agents: Agent[] };
-export type BridgeConfig = { timeoutMs: number; agents: Agent[]; ask: AskConfig | null; author: AuthorConfig | null };
+/**
+ * How a teach agent gets School's tools (RFC 11 Table 5.6): `none`, or MCP the way its CLI takes it,
+ * `claude` (a per-run mcp.json) or `codex` (`-c mcp_servers.school.*` and the key in its environment).
+ */
+export type TeachTools = "none" | "claude" | "codex";
+/** A teach agent: an agent with a prompt budget of its own and a way to get School's tools. */
+export type TeachAgent = Agent & { maxPromptChars: number; tools: TeachTools };
+/** The agents that run a teacher turn (RFC 11 §5.5): a list of their own, with their own timeout. */
+export type TeachConfig = { timeoutMs: number; agents: TeachAgent[] };
+export type BridgeConfig = { timeoutMs: number; agents: Agent[]; ask: AskConfig | null; author: AuthorConfig | null; teach: TeachConfig | null };
+
+/** A teach agent's prompt budget when it sets none: the bridge's MAX_PROMPT (RFC 11 §5.2). */
+export const TEACH_MAX_PROMPT = 200_000;
 
 const MAX_OUTPUT = 1024 * 1024;
 const TAIL = 4000;
@@ -29,7 +41,7 @@ export function loadConfig(raw: unknown): BridgeConfig {
   const o = raw as Record<string, unknown>;
   const timeoutMs = seconds(o.timeout_seconds, 180, "");
   const agents = agentList(o.agents, timeoutMs, "agents", "agent");
-  return { timeoutMs, agents, ask: list(o, "ask", 90), author: list(o, "author", 900) };
+  return { timeoutMs, agents, ask: list(o, "ask", 90), author: list(o, "author", 900), teach: null };
 }
 
 const fail = (m: string): never => { throw new BridgeConfigError(m); };
